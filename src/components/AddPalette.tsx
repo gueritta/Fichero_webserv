@@ -67,7 +67,7 @@ const MENU_ITEMS: MenuItem[] = [
 ];
 
 const ITEM_CLASS =
-  'group p-2 rounded-lg bg-[#1e2026] hover:bg-[#262932] border border-[#2b2e37] hover:border-[#3a3f4c] flex items-center gap-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e85d2a] cursor-pointer';
+  'group p-2.5 min-h-[54px] rounded-xl bg-[#1e2026] hover:bg-[#262932] border border-[#2b2e37] hover:border-[#3a3f4c] flex items-center gap-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e85d2a] cursor-pointer';
 
 export const AddPalette: React.FC<AddPaletteProps> = ({
   onAddElement,
@@ -96,36 +96,36 @@ export const AddPalette: React.FC<AddPaletteProps> = ({
       className={
         isSheet
           ? 'w-full flex-1 overflow-y-auto p-4 bg-[#17181c]'
-          : 'w-[280px] max-h-[calc(100dvh-110px)] overflow-y-auto rounded-xl border border-[#2f333d] bg-[#17181c] shadow-2xl p-3 space-y-2.5'
+          : 'w-[316px] max-h-[calc(100dvh-110px)] overflow-y-auto rounded-xl border border-[#2f333d] bg-[#17181c] shadow-2xl p-3 space-y-2.5'
       }
     >
       {!isSheet && onClose && (
         <div className="flex items-center justify-between pb-2 border-b border-[#262932]">
-          <span className="text-[12px] font-semibold text-[#eceef2]">Add Element</span>
+          <span className="text-[13px] font-semibold text-[#eceef2]">Add Element</span>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md text-[#8e96a6] hover:text-white hover:bg-[#262932] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e85d2a]"
+            className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[#8e96a6] hover:text-white hover:bg-[#262932] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e85d2a]"
             aria-label="Close Add menu"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-1.5">
+      <div className="grid grid-cols-2 gap-2">
         {MENU_ITEMS.map((item) => {
           const Icon = item.icon;
           const inner = (
             <>
-              <span className="w-7 h-7 rounded-md bg-[#14161a] border border-[#292c34] flex items-center justify-center shrink-0 text-[#b8bfcc] group-hover:text-[#e85d2a] group-hover:border-[#e85d2a]/40 transition-colors">
-                <Icon className="w-3.5 h-3.5" />
+              <span className="w-9 h-9 rounded-lg bg-[#14161a] border border-[#292c34] flex items-center justify-center shrink-0 text-[#b8bfcc] group-hover:text-[#e85d2a] group-hover:border-[#e85d2a]/40 transition-colors">
+                <Icon className="w-[18px] h-[18px]" />
               </span>
               <span className="min-w-0">
-                <span className="block text-[12px] font-medium text-[#eceef2] leading-tight">
+                <span className="block text-[13px] font-medium text-[#eceef2] leading-tight">
                   {item.label}
                 </span>
-                <span className="block text-[10px] text-[#7f8796] leading-tight truncate">
+                <span className="block text-[10.5px] text-[#7f8796] leading-tight truncate">
                   {item.hint}
                 </span>
               </span>

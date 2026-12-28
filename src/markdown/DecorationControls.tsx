@@ -40,7 +40,7 @@ const DensityPicker: React.FC<{
       <span className="text-[#98a0ae]">{label}</span>
       <span className="font-mono tabular-nums text-[#d5d9e2]">{Math.round(grey)}%</span>
     </div>
-    <div className="flex items-center gap-1" role="radiogroup" aria-label={label}>
+    <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={label}>
       {THERMAL_DENSITY_SWATCHES.map((sw) => {
         const active = Math.abs(Math.round(grey) - sw.grey) <= 4;
         return (
@@ -51,9 +51,9 @@ const DensityPicker: React.FC<{
             aria-checked={active}
             title={`${sw.label} ink density`}
             onClick={() => onChange(sw.grey, true)}
-            className={`w-5 h-5 rounded-sm border transition-transform shrink-0 ${
+            className={`studio-no-touch-min w-7 h-7 rounded-md border transition-transform shrink-0 ${
               active
-                ? 'border-[#e85d2a] ring-1 ring-[#e85d2a] scale-105'
+                ? 'border-[#e85d2a] ring-2 ring-[#e85d2a]/80 scale-105'
                 : 'border-[#4b5162] hover:border-[#98a0ae]'
             }`}
             style={{ backgroundColor: greyToPreviewBg(sw.grey) }}
@@ -69,7 +69,7 @@ const DensityPicker: React.FC<{
         onChange={(e) => onChange(Number(e.target.value), false)}
         onPointerUp={() => onChange(Math.round(grey), true)}
         onTouchEnd={() => onChange(Math.round(grey), true)}
-        className="flex-1 min-w-[52px] studio-slider ml-1"
+        className="flex-1 min-w-[100px] studio-slider"
       />
     </div>
   </div>
@@ -100,13 +100,13 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
       {/* Line style */}
       <div className="space-y-1">
         <span className="text-[10px] text-[#98a0ae]">Line style</span>
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
           {LINE_PATTERN_OPTIONS.map((opt) => (
             <button
               key={opt.value}
               type="button"
               onClick={() => onChange({ style: opt.value as LinePatternStyle }, true)}
-              className={`py-0.5 px-1 rounded text-[9px] border truncate transition-colors ${
+              className={`min-h-[34px] px-1.5 rounded-md text-[10.5px] border truncate transition-colors ${
                 rule.style === opt.value
                   ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                   : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -210,14 +210,14 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
 
       {/* Cap / end style */}
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-[#98a0ae]">End cap</span>
-        <div className="flex gap-1">
+        <span className="text-[10.5px] text-[#98a0ae]">End cap</span>
+        <div className="flex gap-1.5">
           {(['flat', 'square', 'rounded'] as LineCapKind[]).map((cap) => (
             <button
               key={cap}
               type="button"
               onClick={() => onChange({ cap }, true)}
-              className={`px-1.5 py-0.5 rounded text-[9px] capitalize border ${
+              className={`min-h-[34px] px-2.5 rounded-md text-[10.5px] capitalize border ${
                 (rule.cap || 'flat') === cap
                   ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                   : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -233,14 +233,14 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
       {showSpan && (
         <div className="space-y-1.5 pt-1 border-t border-[#262932]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] text-[#98a0ae]">Width span</span>
-            <div className="flex gap-1">
+            <span className="text-[10.5px] text-[#98a0ae]">Width span</span>
+            <div className="flex gap-1.5">
               {(['full', 'content', 'custom'] as BarSpanKind[]).map((sp) => (
                 <button
                   key={sp}
                   type="button"
                   onClick={() => onChange({ span: sp }, true)}
-                  className={`px-1.5 py-0.5 rounded text-[9px] capitalize border ${
+                  className={`min-h-[34px] px-2.5 rounded-md text-[10.5px] capitalize border ${
                     (rule.span || 'full') === sp
                       ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                       : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -254,7 +254,7 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
 
           {rule.span === 'custom' && (
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-[#98a0ae] shrink-0">Span %</span>
+              <span className="text-[10.5px] text-[#98a0ae] shrink-0">Span %</span>
               <input
                 type="range"
                 min={10}
@@ -266,7 +266,7 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
                 onTouchEnd={() => onChange({ spanPercent: rule.spanPercent ?? 60 }, true)}
                 className="flex-1 studio-slider"
               />
-              <span className="text-[10px] font-mono text-[#d5d9e2] w-8 text-right">
+              <span className="text-[10.5px] font-mono text-[#d5d9e2] w-9 text-right">
                 {rule.spanPercent ?? 60}%
               </span>
             </div>
@@ -274,14 +274,14 @@ const RuleStyleSubControls: React.FC<RuleStyleSubControlsProps> = ({
 
           {rule.span && rule.span !== 'full' && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-[#98a0ae]">Bar align</span>
-              <div className="flex gap-1">
+              <span className="text-[10.5px] text-[#98a0ae]">Bar align</span>
+              <div className="flex gap-1.5">
                 {(['left', 'center', 'right'] as BarAlignKind[]).map((al) => (
                   <button
                     key={al}
                     type="button"
                     onClick={() => onChange({ spanAlign: al }, true)}
-                    className={`px-1.5 py-0.5 rounded text-[9px] capitalize border ${
+                    className={`min-h-[34px] px-2.5 rounded-md text-[10.5px] capitalize border ${
                       (rule.spanAlign || 'left') === al
                         ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                         : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -317,8 +317,8 @@ const ToggleFeatureRow: React.FC<ToggleFeatureRowProps> = ({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <div className="rounded border border-[#272a33] bg-[#1b1d23] overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+    <div className="rounded-lg border border-[#272a33] bg-[#1b1d23] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 min-h-[42px]">
         <button
           type="button"
           onClick={() => {
@@ -333,18 +333,18 @@ const ToggleFeatureRow: React.FC<ToggleFeatureRowProps> = ({
               onToggle(!enabled);
             }
           }}
-          className="flex items-center gap-1.5 text-left min-w-0 flex-1"
+          className="flex items-center gap-2 text-left min-w-0 flex-1 py-1"
         >
           {children ? (
             expanded && enabled ? (
-              <ChevronDown className="w-3 h-3 text-[#e85d2a] shrink-0" />
+              <ChevronDown className="w-4 h-4 text-[#e85d2a] shrink-0" />
             ) : (
-              <ChevronRight className="w-3 h-3 text-[#6c7484] shrink-0" />
+              <ChevronRight className="w-4 h-4 text-[#6c7484] shrink-0" />
             )
           ) : (
-            <span className="w-3 shrink-0" />
+            <span className="w-4 shrink-0" />
           )}
-          <span className={`text-[10.5px] truncate ${enabled ? 'text-[#eceef2] font-medium' : 'text-[#98a0ae]'}`}>
+          <span className={`text-[11.5px] truncate ${enabled ? 'text-[#eceef2] font-medium' : 'text-[#98a0ae]'}`}>
             {label}
           </span>
         </button>
@@ -426,11 +426,11 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
         <button
           type="button"
           onClick={onReset}
-          className="text-[9.5px] text-[#98a0ae] hover:text-[#e85d2a] flex items-center gap-1 shrink-0"
+          className="min-h-[32px] px-2 rounded-md border border-[#2f333d] bg-[#1a1c22] text-[10.5px] text-[#98a0ae] hover:text-[#e85d2a] hover:border-[#e85d2a]/40 flex items-center gap-1 shrink-0"
           title="Reset decorations for this element"
         >
-          <RotateCcw className="w-2.5 h-2.5" />
-          Reset decorations
+          <RotateCcw className="w-3 h-3" />
+          Reset
         </button>
       </div>
 
@@ -461,7 +461,7 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
                       true
                     )
                   }
-                  className={`py-0.5 px-1 rounded text-[9px] border truncate ${
+                  className={`min-h-[34px] px-1.5 rounded-md text-[10.5px] border truncate ${
                     value.background.pattern === opt.value
                       ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                       : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -491,8 +491,8 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
         <div className="space-y-2 pt-1">
           {/* Per-side toggles */}
           <div className="space-y-1">
-            <span className="text-[10px] text-[#98a0ae]">Active sides</span>
-            <div className="grid grid-cols-5 gap-1">
+            <span className="text-[10.5px] text-[#98a0ae]">Active sides</span>
+            <div className="grid grid-cols-5 gap-1.5">
               {([
                 ['top', 'T'],
                 ['right', 'R'],
@@ -503,7 +503,7 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
                   key={side}
                   type="button"
                   onClick={() => toggleSide(side)}
-                  className={`py-0.5 rounded text-[9.5px] font-mono border ${
+                  className={`min-h-[36px] rounded-md text-[11px] font-mono border ${
                     sides[side]
                       ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                       : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -515,7 +515,7 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
               <button
                 type="button"
                 onClick={() => patchBorder({ sides: { ...DEFAULT_BORDER_SIDES } }, true)}
-                className={`py-0.5 rounded text-[9px] border ${
+                className={`min-h-[36px] rounded-md text-[10.5px] border ${
                   allSidesOn
                     ? 'bg-[#2a2d36] border-[#454b5a] text-white'
                     : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'
@@ -528,8 +528,8 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
 
           {/* Corner style + radius */}
           <div className="space-y-1">
-            <span className="text-[10px] text-[#98a0ae]">Corners</span>
-            <div className="grid grid-cols-3 gap-1">
+            <span className="text-[10.5px] text-[#98a0ae]">Corners</span>
+            <div className="grid grid-cols-3 gap-1.5">
               {(['square', 'chamfer', 'rounded'] as CornerStyleKind[]).map((cs) => (
                 <button
                   key={cs}
@@ -543,7 +543,7 @@ export const DecorationControls: React.FC<DecorationControlsProps> = ({
                       true
                     )
                   }
-                  className={`py-0.5 rounded text-[9.5px] capitalize border ${
+                  className={`min-h-[34px] rounded-md text-[10.5px] capitalize border ${
                     value.border.cornerStyle === cs
                       ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
                       : 'bg-[#1a1c22] border-[#2f333d] text-[#98a0ae] hover:text-white'

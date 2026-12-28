@@ -1,4 +1,4 @@
-import type { MarkdownStyleConfig, StyleTargetKey } from '../markdown/types';
+import type { ElementDecoration, MarkdownStyleConfig, StyleTargetKey } from '../markdown/types';
 
 export const MAX_WIDTH_MM = 50;
 export const MAX_WIDTH_DOTS = 1648;
@@ -97,6 +97,8 @@ export interface ImageAdjustments {
   textOverlay?: ImageTextOverlay;
 }
 
+export type CutFeedHint = 'none' | 'cut' | 'feed' | 'perforate';
+
 export interface BaseElement {
   id: string;
   type: ElementType;
@@ -110,6 +112,10 @@ export interface BaseElement {
   zIndex?: number;
   invert?: boolean;
   opacity?: number; // 0..1 (default 1)
+  /** Shared composable Box & Rule Decoration block across all element types. */
+  decoration?: ElementDecoration;
+  /** Optional thermal printer cut/feed hint surfaced in print/export review. */
+  cutFeedHint?: CutFeedHint;
 }
 
 export interface TextElement extends BaseElement {

@@ -1,27 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Undo2,
-  Redo2,
-  Grid,
-  Lock,
-  Unlock,
-  Minus,
-  Plus,
-  ClipboardCopy,
-  ClipboardPaste,
-  Printer,
-  Wifi,
-  Maximize2,
-  Scan,
-  Bookmark,
-  X,
-  FileSpreadsheet,
-  Ban,
-  Layers,
-  Library,
-  Terminal,
-  ListOrdered,
-} from 'lucide-react';
+  MAX_ZOOM,
+  MIN_ZOOM,
+  NARROW_BREAKPOINT_PX,
+  ZOOM_STEP_FACTOR,
+} from './constants/studioConfig';
+import { StudioTopBar } from './components/shell/StudioTopBar';
+import { LeftFlyoutHost } from './components/shell/LeftFlyoutHost';
+import { FloatingZoomControls } from './components/shell/FloatingZoomControls';
+import { FloatingUndoRedo } from './components/shell/FloatingUndoRedo';
+import { StudioToast } from './components/shell/StudioToast';
 import {
   DOTS_PER_MM,
   FontRef,
@@ -103,7 +91,7 @@ import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { SnippetsPanel } from './components/SnippetsPanel';
 import { BottomPanel } from './components/BottomPanel';
 import { TopPanel } from './components/TopPanel';
-import { LabelStage, MAX_ZOOM, MIN_ZOOM } from './components/LabelStage';
+import { LabelStage } from './components/LabelStage';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PrintReviewModal } from './components/PrintReviewModal';
 import { PrinterInfoModal } from './components/PrinterInfoModal';
@@ -219,9 +207,6 @@ export default function App() {
       return false;
     }
   });
-  const fitLockTimerRef = useRef<number | null>(null);
-  const printLongPressTimerRef = useRef<number | null>(null);
-  const printLongPressTriggeredRef = useRef<boolean>(false);
   const [headWidths, setHeadWidths] = useState<HeadWidths | null>(null);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [lockDrag, setLockDrag] = useState<boolean>(false);
@@ -2223,6 +2208,14 @@ export default function App() {
       onCollapse={() => setInspectorOpen(false)}
       pinned={inspectorPinned}
       onTogglePin={() => setInspectorPinned((v) => !v)}
+      lockDrag={lockDrag}
+      onToggleLockDrag={() =>
+        setLockDrag((l) => {
+          const next = !l;
+          showToast(next ? 'All positions locked — tap to select' : 'Positions unlocked');
+          return next;
+        })
+      }
       onToast={showToast}
     />
   );
@@ -2233,311 +2226,68 @@ export default function App() {
 
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#111214] text-[#eceef2]">
-      {/* 1. DEC-26 FINAL TOPBAR (fs-topbar: fs-row-diag + fs-row-tools) */}
-      <header className="fs-topbar shrink-0" aria-label="Barre supérieure Fichero Studio">
-        <div className="fs-row-diag">
-          <div className="fs-group">
-            <button
-              type="button"
-              className="fs-pill"
-              aria-pressed={printer.connected}
-              onClick={() => setPrinterModalOpen(true)}
-              title={
-                printer.connected
-                  ? `Printer connected${printer.batteryPct === null ? '' : ` · ${printer.batteryPct}% battery`} — click to open connection settings`
-                  : printer.lastError
-                  ? `Bridge error: ${printer.lastError}`
-                  : 'Printer offline — click to open connection settings'
-              }
-            >
-              <span className="relative inline-flex items-center justify-center shrink-0">
-                {printer.connected && !printer.lastError && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute inset-0 rounded-full ${
-                      terminalHasAlert ? 'bg-amber-400/60' : 'bg-emerald-400/60'
-                    } ${printInProgress ? '' : 'animate-ping'}`}
-                  />
-                )}
-                <span
-                  aria-hidden="true"
-                  className={`relative w-[7px] h-[7px] rounded-full transition-colors duration-300 ${
-                    printer.connected
-                      ? printInProgress
-                        ? 'bg-amber-400 animate-pulse'
-                        : printer.lastError
-                        ? 'bg-red-400'
-                        : terminalHasAlert
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-[#22c55e]'
-                      : 'bg-[#6b7280]'
-                  }`}
-                />
-              </span>
-              <span>{printer.connected ? 'Fichero ON' : 'Fichero'}</span>
-            </button>
-            <button
-              type="button"
-              className="fs-pill"
-              onClick={() => setPrinterModalOpen(true)}
-              title="Network — connection settings"
-            >
-              <Wifi className="w-[14px] h-[14px]" />
-              <span>Net</span>
-            </button>
-            <button
-              type="button"
-              className="fs-pill"
-              onClick={() => setPrinterModalOpen(true)}
-              title="Battery — printer telemetry"
-            >
-              <span aria-hidden="true" className="fs-battery-glyph">
-                <span className="fs-battery-body">
-                  <span
-                    className="fs-battery-fill"
-                    style={{ width: `${printer.connected && printer.batteryPct !== null ? printer.batteryPct : 0}%` }}
-                  />
-                </span>
-                <span className="fs-battery-nub" />
-              </span>
-              <span>Bat</span>
-            </button>
-            <button
-              type="button"
-              className="fs-pill"
-              aria-pressed={topPanelOpen && topPanelTab === 'terminal'}
-              onClick={() => handleToggleDevicePanel('terminal')}
-              title="Terminal — open the device panel"
-            >
-              <Terminal className="w-[14px] h-[14px]" />
-              <span>Term</span>
-            </button>
-            <button
-              type="button"
-              className="fs-pill"
-              aria-pressed={topPanelOpen && topPanelTab === 'queue'}
-              onClick={() => handleToggleDevicePanel('queue')}
-              title={`Queue${queuedCount > 0 ? ` — ${queuedCount} waiting` : ''}`}
-            >
-              <ListOrdered className="w-[14px] h-[14px]" />
-              <span>Queue</span>
-              {queuedCount > 0 && (
-                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e85d2a] text-white text-[9px] font-bold leading-none inline-flex items-center justify-center">
-                  {queuedCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="fs-group">
-            <button
-              type="button"
-              className="fs-icon-btn"
-              aria-label="Fermer"
-              title="Close the device panel"
-              onClick={() => {
-                if (topPanelOpen) {
-                  setTopPanelOpen(false);
-                  setTopPanelExpandedMobile(false);
-                } else {
-                  setInspectorOpen((v) => !v);
-                }
-              }}
-            >
-              <X className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (printLongPressTriggeredRef.current) {
-                  printLongPressTriggeredRef.current = false;
-                  return;
-                }
-                if (printInProgress) {
-                  void handleCancelPrint();
-                  return;
-                }
-                setReviewInitialMode('label');
-                setReviewOpen(true);
-              }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                printLongPressTriggeredRef.current = false;
-                printLongPressTimerRef.current = window.setTimeout(() => {
-                  printLongPressTimerRef.current = null;
-                  printLongPressTriggeredRef.current = true;
-                  void handleCancelPrint();
-                }, 600);
-              }}
-              onPointerUp={() => {
-                if (printLongPressTimerRef.current) {
-                  window.clearTimeout(printLongPressTimerRef.current);
-                  printLongPressTimerRef.current = null;
-                }
-              }}
-              onPointerLeave={() => {
-                if (printLongPressTimerRef.current) {
-                  window.clearTimeout(printLongPressTimerRef.current);
-                  printLongPressTimerRef.current = null;
-                }
-              }}
-              onPointerCancel={() => {
-                if (printLongPressTimerRef.current) {
-                  window.clearTimeout(printLongPressTimerRef.current);
-                  printLongPressTimerRef.current = null;
-                }
-              }}
-              disabled={cancellingPrint}
-              title={
-                printInProgress
-                  ? 'Print in progress — long-press to abort'
-                  : 'Print — long-press to abort a running print'
-              }
-              aria-label="Print"
-              className="fs-print-btn disabled:opacity-60"
-            >
-              {printInProgress ? (
-                <Ban className="w-[14px] h-[14px]" />
-              ) : (
-                <Printer className="w-[14px] h-[14px]" />
-              )}
-              <span>{printInProgress ? 'Abort' : 'Print'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="fs-row-tools shrink-0">
-          <div className="fs-group">
-            <button
-              type="button"
-              onClick={() => setLeftRailTab((cur) => (cur === 'sheet' ? null : 'sheet'))}
-              title="Sheet Setup & Presets"
-              aria-label="Sheet Setup & Presets"
-              aria-pressed={leftRailTab === 'sheet'}
-              className={`fs-tool ${leftRailTab === 'sheet' ? 'is-active' : ''}`}
-            >
-              <FileSpreadsheet className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLeftRailTab((cur) => (cur === 'add' ? null : 'add'))}
-              title="Add Element"
-              aria-label="Add Element"
-              aria-pressed={leftRailTab === 'add'}
-              className={`fs-tool ${leftRailTab === 'add' ? 'is-active' : ''}`}
-            >
-              <Plus className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLeftRailTab((cur) => (cur === 'catalogue' ? null : 'catalogue'))}
-              title="Vendor catalogue (templates / fonts / stickers)"
-              aria-label="Vendor catalogue"
-              aria-pressed={leftRailTab === 'catalogue'}
-              className={`fs-tool ${leftRailTab === 'catalogue' ? 'is-active' : ''}`}
-            >
-              <Library className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setClipboardCount(getClipboardElementCount());
-                setLeftRailTab((cur) => (cur === 'snippets' ? null : 'snippets'));
-              }}
-              title={
-                clipboardCount > 0
-                  ? `Snippets & Clipboard (${clipboardCount} in clipboard)`
-                  : 'Snippets & Clipboard'
-              }
-              aria-label="Snippets & Clipboard"
-              aria-pressed={leftRailTab === 'snippets'}
-              className={`fs-tool relative ${leftRailTab === 'snippets' ? 'is-active' : ''}`}
-            >
-              <Bookmark className="w-[14px] h-[14px]" />
-              {clipboardCount > 0 && (
-                <span
-                  className={`min-w-[18px] h-[18px] px-0.5 rounded-full text-[8px] font-mono font-bold flex items-center justify-center leading-none ${
-                    leftRailTab === 'snippets' ? 'bg-white text-[#e85d2a]' : 'bg-[#e85d2a] text-white'
-                  }`}
-                >
-                  {clipboardCount}
-                </span>
-              )}
-            </button>
-
-            <span className="fs-sep" aria-hidden="true" />
-
-            <button
-              type="button"
-              title="Copy selected element (⌘C)"
-              disabled={!selectedId}
-              onClick={() => selectedId && handleCopyElement(selectedId)}
-              className="fs-tool disabled:opacity-35"
-            >
-              <ClipboardCopy className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              title="Paste from clipboard (⌘V)"
-              onClick={handlePasteElements}
-              className="fs-tool"
-            >
-              <ClipboardPaste className="w-[14px] h-[14px]" />
-            </button>
-
-            <span className="fs-sep" aria-hidden="true" />
-
-            <button
-              type="button"
-              title="Toggle 5 mm grid / guides"
-              onClick={() => setShowGrid((g) => !g)}
-              className={`fs-tool ${showGrid ? 'is-active' : ''}`}
-            >
-              <Grid className="w-[14px] h-[14px]" />
-            </button>
-            <button
-              type="button"
-              title="Lock element drag"
-              onClick={() => {
-                setLockDrag((l) => !l);
-                showToast(lockDrag ? 'Drag unlocked' : 'Drag locked');
-              }}
-              className={`fs-tool ${lockDrag ? 'is-active' : ''}`}
-            >
-              {lockDrag ? <Lock className="w-[14px] h-[14px]" /> : <Unlock className="w-[14px] h-[14px]" />}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isNarrowViewport) {
-                if (bottomOpen && inspectorTab === 'layers') {
-                  setBottomOpen(false);
-                } else {
-                  setInspectorTab('layers');
-                  setBottomOpen(true);
-                }
-              } else {
-                if (inspectorOpen && inspectorTab === 'layers') {
-                  setInspectorOpen(false);
-                } else {
-                  setInspectorTab('layers');
-                  setInspectorOpen(true);
-                }
-              }
-            }}
-            title="Calques — toggle the Layers panel"
-            aria-label="Calques"
-            className={`fs-tool fs-tool-layers ${
-              (inspectorOpen || bottomOpen) && inspectorTab === 'layers' ? 'is-active' : ''
-            }`}
-          >
-            <Layers className="w-[14px] h-[14px]" />
-            <span>{scene.elements.length}</span>
-          </button>
-        </div>
-      </header>
+      {/* 1. DEC-26 FINAL TOPBAR */}
+      <StudioTopBar
+        printer={printer}
+        terminalHasAlert={terminalHasAlert}
+        queuedCount={queuedCount}
+        printInProgress={printInProgress}
+        cancellingPrint={cancellingPrint}
+        topPanelOpen={topPanelOpen}
+        topPanelTab={topPanelTab}
+        leftRailTab={leftRailTab}
+        clipboardCount={clipboardCount}
+        hasSelection={Boolean(selectedId)}
+        showGrid={showGrid}
+        lockDrag={lockDrag}
+        elementCount={scene.elements.length}
+        layersActive={(inspectorOpen || bottomOpen) && inspectorTab === 'layers'}
+        onOpenPrinterModal={() => setPrinterModalOpen(true)}
+        onToggleDevicePanel={handleToggleDevicePanel}
+        onCloseTopOrToggleInspector={() => {
+          if (topPanelOpen) {
+            setTopPanelOpen(false);
+            setTopPanelExpandedMobile(false);
+          } else {
+            setInspectorOpen((v) => !v);
+          }
+        }}
+        onPrintAction={() => {
+          setReviewInitialMode('label');
+          setReviewOpen(true);
+        }}
+        onAbortPrint={() => void handleCancelPrint()}
+        onToggleLeftRailTab={(tab) => {
+          if (tab === 'snippets') {
+            setClipboardCount(getClipboardElementCount());
+          }
+          setLeftRailTab((cur) => (cur === tab ? null : tab));
+        }}
+        onCopySelected={() => selectedId && handleCopyElement(selectedId)}
+        onPaste={handlePasteElements}
+        onToggleGrid={() => setShowGrid((g) => !g)}
+        onToggleLockDrag={() => {
+          setLockDrag((l) => !l);
+          showToast(lockDrag ? 'Drag unlocked' : 'Drag locked');
+        }}
+        onToggleLayers={() => {
+          if (isNarrowViewport) {
+            if (bottomOpen && inspectorTab === 'layers') {
+              setBottomOpen(false);
+            } else {
+              setInspectorTab('layers');
+              setBottomOpen(true);
+            }
+          } else {
+            if (inspectorOpen && inspectorTab === 'layers') {
+              setInspectorOpen(false);
+            } else {
+              setInspectorTab('layers');
+              setInspectorOpen(true);
+            }
+          }
+        }}
+      />
 
       {/* DEVICE TOP PANEL (History | Queue | Terminal) */}
       <TopPanel
@@ -2579,78 +2329,14 @@ export default function App() {
 
       {/* MAIN WORKBENCH */}
       <div className="flex-1 min-h-0 flex relative">
-        {/* Desktop Left Flyout Drawer (Sheet | Add | Catalogue | Snippets) */}
-        {leftRailTab === 'add' && (
-          <>
-            <div
-              className="hidden min-[900px]:block fixed inset-0 z-30"
-              onClick={() => setLeftRailTab(null)}
-            />
-            <div className="hidden min-[900px]:block absolute left-2 top-2.5 z-40">
-              {renderAddPaletteContent(false)}
-            </div>
-          </>
-        )}
-        {leftRailTab === 'sheet' && (
-          <div className="hidden min-[900px]:flex z-10">{renderSheetSetupContent(false)}</div>
-        )}
-        {leftRailTab === 'snippets' && (
-          <div className="hidden min-[900px]:flex z-10">{renderSnippetsContent(false)}</div>
-        )}
-        {leftRailTab === 'catalogue' && (
-          <>
-            <div
-              className="hidden min-[900px]:block fixed inset-0 z-30"
-              onClick={() => setLeftRailTab(null)}
-            />
-            <div className="hidden min-[900px]:block absolute left-2 top-2.5 z-40 w-[300px] max-h-[80dvh] overflow-y-auto rounded-xl bg-[#17181c] border border-[#2f333d] shadow-2xl p-3">
-              {renderCatalogueContent(false)}
-            </div>
-          </>
-        )}
-
-        {/* Mobile/Narrow Left Drawer Overlay (< 900px) */}
-        {leftRailTab && (
-          <div
-            className="min-[900px]:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/60"
-            onClick={() => setLeftRailTab(null)}
-          >
-            <div
-              className="w-full max-h-[78dvh] flex flex-col rounded-t-2xl bg-[#17181c] border-t border-[#2f333d] shadow-2xl overflow-hidden pb-safe animate-sheet-up"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="shrink-0 pt-2 pb-1.5 px-4 border-b border-[#292c34]">
-                <div className="w-10 h-1 rounded-full bg-[#3a3e49] mx-auto mb-2" />
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold text-[#eceef2]">
-                    {leftRailTab === 'sheet'
-                      ? 'Sheet Setup'
-                      : leftRailTab === 'add'
-                      ? 'Add Element'
-                      : leftRailTab === 'catalogue'
-                      ? 'Vendor Catalogue'
-                      : 'Snippets & Clipboard'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLeftRailTab(null)}
-                    className="p-1.5 -mr-1 rounded-md text-[#98a0ae] hover:text-white hover:bg-[#262932]"
-                    aria-label="Close panel"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              {leftRailTab === 'sheet'
-                ? renderSheetSetupContent(true)
-                : leftRailTab === 'add'
-                ? renderAddPaletteContent(true)
-                : leftRailTab === 'catalogue'
-                ? renderCatalogueContent(true)
-                : renderSnippetsContent(true)}
-            </div>
-          </div>
-        )}
+        <LeftFlyoutHost
+          activeTab={leftRailTab}
+          onClose={() => setLeftRailTab(null)}
+          renderSheetSetup={renderSheetSetupContent}
+          renderAddPalette={renderAddPaletteContent}
+          renderCatalogue={renderCatalogueContent}
+          renderSnippets={renderSnippetsContent}
+        />
 
         {/* CENTER COLUMN: Canvas Stage with Floating Undo/Redo & Zoom/Fit Controls + Mobile Bottom Sheet */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#111214]">
@@ -2694,125 +2380,41 @@ export default function App() {
                 setInspectorTab('inspector');
                 setBottomOpen(true);
               }}
+              onOpenInspector={(id) => {
+                handleSelectElement(id);
+                setInspectorTab('inspector');
+                if (window.innerWidth < NARROW_BREAKPOINT_PX) {
+                  setBottomOpen(true);
+                } else {
+                  setInspectorOpen(true);
+                }
+              }}
             />
 
-            {/* Floating Canvas Zoom Controls (top-right, always displayed) */}
-            <div
-              className="absolute right-2 top-2 z-50 flex flex-col items-stretch gap-1 p-1 rounded-xl border border-[#2c303a] bg-[#1a1c21]/95 backdrop-blur-sm shadow-xl shadow-black/50 pointer-events-auto"
-              role="group"
-              aria-label="Canvas zoom controls"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                title="Zoom in (⌘+wheel)"
-                aria-label="Zoom in"
-                disabled={zoom >= MAX_ZOOM - 0.001}
-                onClick={() => zoomUtilityTo(zoom * 1.25)}
-                className="w-6 h-6 rounded-md text-[#d5d9e2] hover:text-white hover:bg-[#262932] disabled:opacity-35 inline-flex items-center justify-center transition-colors"
-              >
-                <Plus className="w-[11px] h-[11px]" />
-              </button>
-              <button
-                type="button"
-                title="Zoom out (⌘+wheel)"
-                aria-label="Zoom out"
-                disabled={zoom <= MIN_ZOOM + 0.001}
-                onClick={() => zoomUtilityTo(zoom / 1.25)}
-                className="w-6 h-6 rounded-md text-[#d5d9e2] hover:text-white hover:bg-[#262932] disabled:opacity-35 inline-flex items-center justify-center transition-colors"
-              >
-                <Minus className="w-[11px] h-[11px]" />
-              </button>
-              <span className="h-px bg-[#2c303a] mx-1.5" aria-hidden="true" />
-              <button
-                type="button"
-                title="Fit to view — zoom to the selected element (or the whole sheet if nothing is selected)"
-                aria-label="Fit to view"
-                onClick={() => fitToView()}
-                className="w-6 h-6 rounded-md text-[#d5d9e2] hover:text-white hover:bg-[#262932] inline-flex items-center justify-center transition-colors"
-              >
-                <Scan className="w-[11px] h-[11px]" />
-              </button>
-              <button
-                type="button"
-                title={
-                  fitLock
-                    ? 'Fit lock on — click to fit sheet to screen, long-press to unlock'
-                    : 'Fit to screen — long-press to lock fit to view space'
-                }
-                aria-label="Fit to screen"
-                aria-pressed={fitLock}
-                onClick={() => fitZoomToStage()}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  fitLockTimerRef.current = window.setTimeout(() => {
-                    fitLockTimerRef.current = null;
-                    setFitLock((prev) => {
-                      const next = !prev;
-                      showToast(next ? 'Fit locked to view space' : 'Fit lock released');
-                      return next;
-                    });
-                  }, 550);
-                }}
-                onPointerUp={() => {
-                  if (fitLockTimerRef.current) {
-                    window.clearTimeout(fitLockTimerRef.current);
-                    fitLockTimerRef.current = null;
-                  }
-                }}
-                onPointerLeave={() => {
-                  if (fitLockTimerRef.current) {
-                    window.clearTimeout(fitLockTimerRef.current);
-                    fitLockTimerRef.current = null;
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (fitLockTimerRef.current) {
-                    window.clearTimeout(fitLockTimerRef.current);
-                    fitLockTimerRef.current = null;
-                  }
-                }}
-                className={`relative w-6 h-6 rounded-md inline-flex items-center justify-center transition-colors ${
-                  fitLock
-                    ? 'bg-[#e85d2a] text-white hover:bg-[#f26c3b]'
-                    : 'text-[#d5d9e2] hover:text-white hover:bg-[#262932]'
-                }`}
-              >
-                <Maximize2 className="w-[11px] h-[11px]" />
-                {fitLock && (
-                  <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-white" />
-                )}
-              </button>
-            </div>
+            <FloatingZoomControls
+              zoom={zoom}
+              minZoom={MIN_ZOOM}
+              maxZoom={MAX_ZOOM}
+              fitLock={fitLock}
+              onZoomIn={() => zoomUtilityTo(zoom * ZOOM_STEP_FACTOR)}
+              onZoomOut={() => zoomUtilityTo(zoom / ZOOM_STEP_FACTOR)}
+              onFitToView={() => fitToView()}
+              onFitToScreen={() => fitZoomToStage()}
+              onToggleFitLock={() =>
+                setFitLock((prev) => {
+                  const next = !prev;
+                  showToast(next ? 'Fit locked to view space' : 'Fit lock released');
+                  return next;
+                })
+              }
+            />
 
-            {/* Floating Undo / Redo Controls (top-left, always displayed) */}
-            <div
-              className="absolute left-2 top-2 z-50 flex flex-col items-stretch gap-1 rounded-xl border border-[#2c303a] bg-[#1a1c21]/95 backdrop-blur-sm shadow-xl shadow-black/50 p-1 pointer-events-auto"
-              role="group"
-              aria-label="Undo and redo"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                title="Undo (⌘Z)"
-                aria-label="Undo"
-                disabled={undoStackRef.current.length <= 1}
-                onClick={handleUndo}
-                className="w-6 h-6 rounded-md text-[#d5d9e2] hover:text-white hover:bg-[#262932] disabled:opacity-35 inline-flex items-center justify-center transition-colors"
-              >
-                <Undo2 className="w-[11px] h-[11px]" />
-              </button>
-              <button
-                type="button"
-                title="Redo (⇧⌘Z)"
-                aria-label="Redo"
-                disabled={redoStackRef.current.length === 0}
-                onClick={handleRedo}
-                className="w-6 h-6 rounded-md text-[#d5d9e2] hover:text-white hover:bg-[#262932] disabled:opacity-35 inline-flex items-center justify-center transition-colors"
-              >
-                <Redo2 className="w-[11px] h-[11px]" />
-              </button>
-            </div>
+            <FloatingUndoRedo
+              canUndo={undoStackRef.current.length > 1}
+              canRedo={redoStackRef.current.length > 0}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+            />
           </div>
 
           {/* 4. MOBILE BOTTOM SHEET (Inspector | Layers) */}
@@ -2908,12 +2510,7 @@ export default function App() {
         }}
       />
 
-      {/* Toast Notification */}
-      {toastMsg && (
-        <div className="fixed bottom-20 lg:bottom-11 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[#1d2027] border border-[#3a3e49] text-[12px] text-[#eceef2] shadow-2xl pointer-events-none whitespace-nowrap max-w-[92vw] truncate">
-          {toastMsg}
-        </div>
-      )}
+      <StudioToast message={toastMsg} />
     </div>
   );
 }

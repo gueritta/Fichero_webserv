@@ -210,44 +210,44 @@ export const TopPanel: React.FC<TopPanelProps> = ({
       aria-label="Device Panel"
     >
       {/* Top Panel Header: History | Queue | Terminal + contextual actions + collapse/close */}
-      <div className="h-9 shrink-0 px-2.5 sm:px-3 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="h-[48px] shrink-0 px-2.5 sm:px-3 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onTabChange('history')}
-            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+            className={`min-h-[36px] px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               activeTab === 'history' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             }`}
           >
-            <History className="w-3 h-3" />
+            <History className="w-3.5 h-3.5" />
             <span>History</span>
-            <span className="font-mono text-[10px] text-[#7f8796]">({historyNodes.length})</span>
+            <span className="font-mono text-[10.5px] text-[#7f8796]">({historyNodes.length})</span>
           </button>
           <button
             type="button"
             onClick={() => onTabChange('queue')}
-            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+            className={`min-h-[36px] px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               activeTab === 'queue' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             }`}
           >
-            <ListOrdered className="w-3 h-3" />
+            <ListOrdered className="w-3.5 h-3.5" />
             <span>Queue</span>
-            <span className={`font-mono text-[10px] ${jobs.length > 0 ? 'text-[#e85d2a]' : 'text-[#7f8796]'}`}>
+            <span className={`font-mono text-[10.5px] ${jobs.length > 0 ? 'text-[#e85d2a]' : 'text-[#7f8796]'}`}>
               ({jobs.length})
             </span>
           </button>
           <button
             type="button"
             onClick={() => onTabChange('terminal')}
-            className={`relative px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+            className={`relative min-h-[36px] px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               activeTab === 'terminal' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             }`}
           >
-            <Terminal className="w-3 h-3" />
+            <Terminal className="w-3.5 h-3.5" />
             <span>Terminal</span>
             {(errorCount > 0 || warnCount > 0) && (
               <span
-                className={`ml-0.5 font-mono text-[9px] px-1 rounded ${
+                className={`ml-0.5 font-mono text-[9.5px] px-1.5 py-0.5 rounded ${
                   errorCount > 0 ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'
                 }`}
               >
@@ -263,13 +263,13 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           {activeTab === 'terminal' && (
             <>
-              <div className="flex items-center p-0.5 rounded bg-[#0e0f12] border border-[#262932] text-[10px]">
+              <div className="flex items-center p-0.5 rounded-lg bg-[#0e0f12] border border-[#262932] text-[11px]">
                 {(['console', 'cli', 'hex'] as TerminalSubTab[]).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setTermTab(st)}
-                    className={`px-1.5 py-0.5 rounded capitalize transition-colors ${
+                    className={`min-h-[30px] px-2.5 rounded-md capitalize transition-colors ${
                       termTab === st ? 'bg-[#262932] text-white' : 'text-[#7f8796] hover:text-white'
                     }`}
                   >
@@ -278,13 +278,13 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                 ))}
               </div>
               {termTab === 'console' && (
-                <div className="hidden sm:flex items-center p-0.5 rounded bg-[#0e0f12] border border-[#262932] text-[10px]">
+                <div className="hidden sm:flex items-center p-0.5 rounded-lg bg-[#0e0f12] border border-[#262932] text-[11px]">
                   {(['all', 'warn', 'error'] as LogFilter[]).map((f) => (
                     <button
                       key={f}
                       type="button"
                       onClick={() => setFilter(f)}
-                      className={`px-1.5 py-0.5 rounded capitalize ${
+                      className={`min-h-[30px] px-2.5 rounded-md capitalize ${
                         filter === f ? 'bg-[#262932] text-white' : 'text-[#7f8796] hover:text-white'
                       }`}
                     >
@@ -299,25 +299,25 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                     type="button"
                     onClick={() => setAutoScroll((v) => !v)}
                     title={autoScroll ? 'Auto-scroll ON' : 'Auto-scroll OFF'}
-                    className={`p-1 rounded ${autoScroll ? 'text-[#e85d2a] bg-[#e85d2a]/10' : 'text-[#7f8796] hover:text-white'}`}
+                    className={`min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center ${autoScroll ? 'text-[#e85d2a] bg-[#e85d2a]/10' : 'text-[#7f8796] hover:text-white'}`}
                   >
-                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    <ArrowDownToLine className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={handleCopyLog}
                     title="Copy log output"
-                    className="p-1 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731]"
+                    className="min-w-[36px] min-h-[36px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={onClearLogs}
                     title="Clear log"
-                    className="p-1 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731]"
+                    className="min-w-[36px] min-h-[36px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </>
               )}
@@ -328,27 +328,27 @@ export const TopPanel: React.FC<TopPanelProps> = ({
             type="button"
             onClick={onToggleExpandMobile}
             title={expandedMobile ? 'Restore height' : 'Maximize panel'}
-            className="min-[900px]:hidden p-1.5 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731]"
+            className="min-[900px]:hidden min-w-[36px] min-h-[36px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            {expandedMobile ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {expandedMobile ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
           <button
             type="button"
             onClick={onClose}
             title="Collapse top panel"
             aria-label="Collapse top panel"
-            className="p-1.5 rounded text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
+            className="min-w-[36px] min-h-[36px] rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            <ChevronUp className="w-4 h-4" />
+            <ChevronUp className="w-[18px] h-[18px]" />
           </button>
           <button
             type="button"
             onClick={onClose}
             title="Close top panel"
             aria-label="Close top panel"
-            className="p-1.5 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
+            className="min-w-[36px] min-h-[36px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>

@@ -11,14 +11,18 @@ import {
   ArrowUpToLine,
   ArrowDownToLine,
   SlidersHorizontal,
+  Contrast,
+  Lock,
+  Unlock,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
 } from 'lucide-react';
 import type { ImageElement, LabelScene, SceneElement } from '../types/studio';
 import { computeDivideLayout } from '../engine/thermalEngine';
 import { clamp, round1 } from '../utils/storage';
 import { DraftingRulers } from './DraftingRulers';
-
-export const MIN_ZOOM = 0.15;
-export const MAX_ZOOM = 6.0;
+import { MIN_ZOOM, MAX_ZOOM } from '../constants/studioConfig';
+export { MIN_ZOOM, MAX_ZOOM };
 
 interface LabelStageProps {
   scene: LabelScene;
@@ -48,6 +52,8 @@ interface LabelStageProps {
   onToggleEraser: (v: boolean) => void;
   onExitNup?: () => void;
   onOpenMobileInspector?: () => void;
+  /** Opens element inspector on both desktop and mobile (triggered by Edit button or touch long-press). */
+  onOpenInspector?: (id: string) => void;
   stageRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -142,6 +148,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   onToggleEraser,
   onExitNup,
   onOpenMobileInspector,
+  onOpenInspector,
   stageRef,
 }) => {
   const internalStageRef = useRef<HTMLDivElement | null>(null);
@@ -162,11 +169,13 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   const bgPanRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
   const altCloneRef = useRef<{ active: boolean; sourceId: string; origX: number; origY: number } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const isUpdatingFromReactRef = useRef(false);
 
   const [liveReadout, setLiveReadout] = useState<LiveReadout | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
 
   // Latest callbacks & gesture state refs so event handlers never go stale
   const cbRef = useRef({
@@ -174,8 +183,17 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     onChangeElement,
     onDuplicateAtPosition,
     onZoomPanChange,
+    onOpenInspector,
+    onOpenMobileInspector,
   });
-  cbRef.current = { onSelect, onChangeElement, onDuplicateAtPosition, onZoomPanChange };
+  cbRef.current = {
+    onSelect,
+    onChangeElement,
+    onDuplicateAtPosition,
+    onZoomPanChange,
+    onOpenInspector,
+    onOpenMobileInspector,
+  };
   sceneRef.current = scene;
   pxRef.current = pxPerMm;
   zoomRef.current = zoom;
@@ -555,15 +573,37 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         altCloneRef.current = null;
       }
 
-      // Long-press touch context menu (FR-10)
-      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
-      if (el && (opt.e as PointerEvent).pointerType === 'touch') {
-        const cx = (opt.e as TouchEvent).touches?.[0]?.clientX ?? e.clientX;
-        const cy = (opt.e as TouchEvent).touches?.[0]?.clientY ?? e.clientY;
+      // Touch-compatible long-press opens the element inspector (with jitter tolerance)
+      if (longPressTimerRef.current) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      longPressStartRef.current = null;
+      const rawEv = opt.e as Event;
+      const isTouch =
+        (rawEv as PointerEvent).pointerType === 'touch' ||
+        (typeof TouchEvent !== 'undefined' && rawEv instanceof TouchEvent) ||
+        'touches' in rawEv;
+      if (el && isTouch) {
+        const cx = (rawEv as TouchEvent).touches?.[0]?.clientX ?? e.clientX;
+        const cy = (rawEv as TouchEvent).touches?.[0]?.clientY ?? e.clientY;
+        longPressStartRef.current = { x: cx, y: cy };
         longPressTimerRef.current = window.setTimeout(() => {
-          if (isPinchingRef.current) return;
-          setContextMenu({ x: cx, y: cy, elementId: el.id });
-        }, 550);
+          if (isPinchingRef.current || isTransformingRef.current) return;
+          try {
+            navigator.vibrate?.(18);
+          } catch {
+            // ignore
+          }
+          cbRef.current.onSelect(el.id);
+          if (cbRef.current.onOpenInspector) {
+            cbRef.current.onOpenInspector(el.id);
+          } else if (cbRef.current.onOpenMobileInspector) {
+            cbRef.current.onOpenMobileInspector();
+          }
+          longPressTimerRef.current = null;
+          longPressStartRef.current = null;
+        }, 480);
       }
 
       if (!opt.target) {
@@ -572,9 +612,15 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     });
 
     fc.on('mouse:move', (opt) => {
-      if (longPressTimerRef.current) {
-        window.clearTimeout(longPressTimerRef.current);
-        longPressTimerRef.current = null;
+      if (longPressTimerRef.current && longPressStartRef.current) {
+        const rawEv = opt.e as Event;
+        const mx = (rawEv as TouchEvent).touches?.[0]?.clientX ?? (rawEv as MouseEvent).clientX;
+        const my = (rawEv as TouchEvent).touches?.[0]?.clientY ?? (rawEv as MouseEvent).clientY;
+        if (Math.hypot(mx - longPressStartRef.current.x, my - longPressStartRef.current.y) > 8) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+          longPressStartRef.current = null;
+        }
       }
       const el = getElByObj(opt.target);
       setHoverId(el ? el.id : null);
@@ -808,7 +854,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         }
       }
 
-      const locked = interactiveDisabled || Boolean(el.locked) || (lockDrag && selectedId === el.id);
+      const locked = interactiveDisabled || Boolean(el.locked) || lockDrag;
       obj.set({
         visible: el.visible !== false,
         selectable: !interactiveDisabled && el.visible !== false,
@@ -840,13 +886,37 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   const selectedEl = scene.elements.find((e) => e.id === selectedId) || null;
   const selectedImg = selectedEl?.type === 'image' ? (selectedEl as ImageElement) : null;
 
-  // Quick selection toolbar position (FR-8 touch-friendly duplicate/crop/delete handle)
-  const toolbarPos = selectedEl && !cropMode && !eraserMode && !liveReadout && !scene.nup.enabled
-    ? {
-        left: clamp(selectedEl.x * pxPerMm, 0, Math.max(0, widthPx - 168)),
-        top: selectedEl.y * pxPerMm > 38 ? selectedEl.y * pxPerMm - 34 : Math.min(heightPx + 8, (selectedEl.y + getElementHeightMm(selectedEl)) * pxPerMm + 8),
-      }
-    : null;
+  // Track viewport bounds so the fixed-scale floating toolbar always stays cleanly inside the screen
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const sync = () => setViewportSize({ w: vp.clientWidth || 800, h: vp.clientHeight || 600 });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [viewportRef]);
+
+  // Fixed 1:1 viewport-space position for floating selection toolbar (never follows view zoom scale!)
+  const floatingToolbarPos = (() => {
+    if (!selectedEl || cropMode || eraserMode || liveReadout || scene.nup.enabled) return null;
+    const elH = getElementHeightMm(selectedEl);
+    const elLeftPx = pan.x + selectedEl.x * pxPerMm * zoom;
+    const elRightPx = pan.x + (selectedEl.x + selectedEl.w) * pxPerMm * zoom;
+    const elTopPx = pan.y + selectedEl.y * pxPerMm * zoom;
+    const elBottomPx = pan.y + (selectedEl.y + elH) * pxPerMm * zoom;
+    const elCenterX = (elLeftPx + elRightPx) / 2;
+
+    const margin = 10;
+    const toolbarH = 54;
+    const maxW = Math.max(220, viewportSize.w - margin * 2);
+    const preferAbove = elTopPx > toolbarH + margin + 8;
+    const rawTop = preferAbove ? elTopPx - toolbarH - 10 : elBottomPx + 10;
+    const top = clamp(rawTop, margin, Math.max(margin, viewportSize.h - toolbarH - margin));
+    const maxEstW = Math.min(maxW, 480);
+    const centerX = clamp(elCenterX, margin + maxEstW / 2, Math.max(margin + maxEstW / 2, viewportSize.w - margin - maxEstW / 2));
+    return { left: centerX, top, maxW };
+  })();
 
   const activeRulerRect = selectedEl
     ? { x: selectedEl.x, y: selectedEl.y, w: selectedEl.w, h: getElementHeightMm(selectedEl) }
@@ -999,69 +1069,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
             </div>
           )}
 
-          {/* FR-8 Quick floating action toolbar near selected element */}
-          {toolbarPos && selectedEl && (
-            <div
-              className="absolute z-40 flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#17181c] border border-[#323642] shadow-xl"
-              style={{ left: toolbarPos.left, top: toolbarPos.top }}
-            >
-              {onOpenMobileInspector && (
-                <button
-                  type="button"
-                  title="Edit properties"
-                  onClick={onOpenMobileInspector}
-                  className="lg:hidden px-2 py-1.5 rounded text-[11px] font-medium text-white bg-[#e85d2a] hover:bg-[#f26c3b] flex items-center gap-1"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Edit
-                </button>
-              )}
-              <button
-                type="button"
-                title="Duplicate (Alt+Drag)"
-                onClick={() => onDuplicateElement(selectedEl.id)}
-                className="p-2 lg:p-1 rounded text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]"
-              >
-                <Copy className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Center horizontally"
-                onClick={() => onCenterElement(selectedEl.id, 'h')}
-                className="p-2 lg:p-1 rounded text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]"
-              >
-                <Crosshair className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-              </button>
-              {selectedEl.type === 'image' && (
-                <>
-                  <button
-                    type="button"
-                    title="Crop image"
-                    onClick={() => onToggleCrop(true)}
-                    className="p-2 lg:p-1 rounded text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]"
-                  >
-                    <Crop className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Eraser mask"
-                    onClick={() => onToggleEraser(true)}
-                    className="p-2 lg:p-1 rounded text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]"
-                  >
-                    <Eraser className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                title="Delete element"
-                onClick={() => onDeleteElement(selectedEl.id)}
-                className="p-2 lg:p-1 rounded text-[#e85d2a] hover:bg-[#e85d2a]/15"
-              >
-                <Trash2 className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-              </button>
-            </div>
-          )}
+          {/* Floating toolbar moved outside zoomed canvas wrapper so it stays fixed at touch-friendly 1:1 scale */}
 
           {/* FR-18 Interactive on-canvas Crop Box overlay */}
           {cropMode && selectedImg && (
@@ -1110,22 +1118,175 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         </div>
       </div>
 
-      {/* FR-10 Right-click / Long-press context menu */}
+      {/* Fixed-Scale Enhanced Floating Selection Toolbar (NEVER scales with view zoom; touch-friendly 1:1 px) */}
+      {floatingToolbarPos && selectedEl && (
+        <div
+          role="toolbar"
+          aria-label="Selected element quick actions"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="absolute z-40 -translate-x-1/2 flex items-center gap-1 p-1.5 rounded-xl bg-[#17181c]/95 backdrop-blur-md border border-[#323642] shadow-2xl shadow-black/60 overflow-x-auto no-scrollbar"
+          style={{
+            left: floatingToolbarPos.left,
+            top: floatingToolbarPos.top,
+            maxWidth: floatingToolbarPos.maxW,
+          }}
+        >
+          <button
+            type="button"
+            title="Edit properties (long-press element)"
+            aria-label="Edit element"
+            onClick={() => {
+              if (onOpenInspector) onOpenInspector(selectedEl.id);
+              else onOpenMobileInspector?.();
+            }}
+            className="min-h-[42px] px-3.5 rounded-lg text-[13px] font-medium text-white bg-[#e85d2a] hover:bg-[#f26c3b] active:scale-95 transition-transform flex items-center gap-1.5 shrink-0"
+          >
+            <SlidersHorizontal className="w-[18px] h-[18px] shrink-0" />
+            <span>Edit</span>
+          </button>
+
+          <button
+            type="button"
+            title="Duplicate (Alt+Drag)"
+            aria-label="Duplicate element"
+            onClick={() => onDuplicateElement(selectedEl.id)}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+          >
+            <Copy className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title="Invert polarity"
+            aria-label="Toggle invert"
+            onClick={() => onChangeElement(selectedEl.id, { invert: !selectedEl.invert }, true, 'Toggle invert')}
+            className={`min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+              selectedEl.invert
+                ? 'bg-[#e85d2a]/25 text-[#ff9369] border border-[#e85d2a]/50'
+                : 'text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]'
+            }`}
+          >
+            <Contrast className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title="Center horizontally"
+            aria-label="Center horizontally"
+            onClick={() => onCenterElement(selectedEl.id, 'h')}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+          >
+            <AlignCenterHorizontal className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title="Center vertically"
+            aria-label="Center vertically"
+            onClick={() => onCenterElement(selectedEl.id, 'v')}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+          >
+            <AlignCenterVertical className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title="Bring to front"
+            aria-label="Bring to front"
+            onClick={() => onReorderElement(selectedEl.id, 'front')}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+          >
+            <ArrowUpToLine className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title="Send to back"
+            aria-label="Send to back"
+            onClick={() => onReorderElement(selectedEl.id, 'back')}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+          >
+            <ArrowDownToLine className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            title={selectedEl.locked ? 'Unlock element' : 'Lock element'}
+            aria-label={selectedEl.locked ? 'Unlock element' : 'Lock element'}
+            onClick={() => onChangeElement(selectedEl.id, { locked: !selectedEl.locked }, true, selectedEl.locked ? 'Unlock' : 'Lock')}
+            className={`min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center shrink-0 ${
+              selectedEl.locked
+                ? 'bg-[#e85d2a]/20 text-[#ff9369]'
+                : 'text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]'
+            }`}
+          >
+            {selectedEl.locked ? <Lock className="w-[18px] h-[18px]" /> : <Unlock className="w-[18px] h-[18px]" />}
+          </button>
+
+          {selectedEl.type === 'image' && (
+            <>
+              <button
+                type="button"
+                title="Crop image"
+                aria-label="Crop image"
+                onClick={() => onToggleCrop(true)}
+                className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+              >
+                <Crop className="w-[18px] h-[18px]" />
+              </button>
+              <button
+                type="button"
+                title="Eraser mask"
+                aria-label="Eraser mask"
+                onClick={() => onToggleEraser(true)}
+                className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
+              >
+                <Eraser className="w-[18px] h-[18px]" />
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            title="Delete element"
+            aria-label="Delete element"
+            onClick={() => onDeleteElement(selectedEl.id)}
+            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#e85d2a] hover:bg-[#e85d2a]/15 shrink-0"
+          >
+            <Trash2 className="w-[18px] h-[18px]" />
+          </button>
+        </div>
+      )}
+
+      {/* FR-10 Right-click context menu */}
       {contextMenu && (
         <div
-          className="fixed z-50 min-w-[168px] py-1 rounded-lg bg-[#1b1d23] border border-[#323642] shadow-2xl text-[12px]"
+          className="fixed z-50 min-w-[200px] py-1.5 rounded-xl bg-[#1b1d23] border border-[#323642] shadow-2xl text-[13px]"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             onClick={() => {
+              if (onOpenInspector) onOpenInspector(contextMenu.elementId);
+              else onOpenMobileInspector?.();
+              setContextMenu(null);
+            }}
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36] font-medium"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-[#e85d2a]" /> Open inspector
+          </button>
+          <div className="my-1 border-t border-[#292c34]" />
+          <button
+            type="button"
+            onClick={() => {
               onDuplicateElement(contextMenu.elementId);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <Copy className="w-3.5 h-3.5 text-[#98a0ae]" /> Duplicate
+            <Copy className="w-4 h-4 text-[#98a0ae]" /> Duplicate
           </button>
           <button
             type="button"
@@ -1133,9 +1294,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onCopyElement(contextMenu.elementId);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <Layers className="w-3.5 h-3.5 text-[#98a0ae]" /> Copy element
+            <Layers className="w-4 h-4 text-[#98a0ae]" /> Copy element
           </button>
           <button
             type="button"
@@ -1143,9 +1304,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onSaveSnippet(contextMenu.elementId);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <BookmarkPlus className="w-3.5 h-3.5 text-[#98a0ae]" /> Save as snippet
+            <BookmarkPlus className="w-4 h-4 text-[#98a0ae]" /> Save as snippet
           </button>
           <div className="my-1 border-t border-[#292c34]" />
           <button
@@ -1154,9 +1315,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onCenterElement(contextMenu.elementId, 'h');
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <Crosshair className="w-3.5 h-3.5 text-[#98a0ae]" /> Center horizontally
+            <Crosshair className="w-4 h-4 text-[#98a0ae]" /> Center horizontally
           </button>
           <button
             type="button"
@@ -1164,9 +1325,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onReorderElement(contextMenu.elementId, 'front');
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <ArrowUpToLine className="w-3.5 h-3.5 text-[#98a0ae]" /> Bring to front
+            <ArrowUpToLine className="w-4 h-4 text-[#98a0ae]" /> Bring to front
           </button>
           <button
             type="button"
@@ -1174,9 +1335,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onReorderElement(contextMenu.elementId, 'back');
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#eceef2] hover:bg-[#2a2d36]"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
           >
-            <ArrowDownToLine className="w-3.5 h-3.5 text-[#98a0ae]" /> Send to back
+            <ArrowDownToLine className="w-4 h-4 text-[#98a0ae]" /> Send to back
           </button>
           <div className="my-1 border-t border-[#292c34]" />
           <button
@@ -1185,9 +1346,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
               onDeleteElement(contextMenu.elementId);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[#e85d2a] hover:bg-[#e85d2a]/15"
+            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#e85d2a] hover:bg-[#e85d2a]/15"
           >
-            <Trash2 className="w-3.5 h-3.5" /> Delete element
+            <Trash2 className="w-4 h-4" /> Delete element
           </button>
         </div>
       )}

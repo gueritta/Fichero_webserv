@@ -68,6 +68,41 @@ body,
   background-color: var(--bg-desk);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+}
+
+@layer base {
+  button,
+  a,
+  select,
+  [role="button"],
+  [role="menuitem"],
+  [role="tab"],
+  [role="radio"],
+  label {
+    touch-action: manipulation;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+  button:not(.studio-no-touch-min),
+  [role="menuitem"],
+  [role="tab"] {
+    min-height: 36px;
+  }
 }
 
 /* Custom subtle scrollbars for studio panels */
@@ -86,23 +121,31 @@ body,
   background: #424755;
 }
 
-/* Crisp range sliders matching precision drafting tool */
+/* Crisp range sliders matching precision drafting tool with large touch hit box */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
-  background: #2b2e37;
-  border-radius: 2px;
+  height: 28px;
+  background: transparent;
   outline: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  background: #2b2e37;
+  border-radius: 999px;
 }
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  margin-top: -7.5px;
   border-radius: 50%;
   background: #eceef2;
   border: 2px solid #17181c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
 }
@@ -110,26 +153,39 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
   background: var(--accent);
   transform: scale(1.1);
 }
+input[type="range"].studio-slider::-moz-range-track {
+  height: 5px;
+  background: #2b2e37;
+  border-radius: 999px;
+}
 input[type="range"].studio-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   background: #eceef2;
   border: 2px solid #17181c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
 
 @media (pointer: coarse) {
   input[type="range"].studio-slider {
+    height: 34px;
+  }
+  input[type="range"].studio-slider::-webkit-slider-runnable-track {
     height: 6px;
   }
   input[type="range"].studio-slider::-webkit-slider-thumb {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
+    margin-top: -10px;
+  }
+  input[type="range"].studio-slider::-moz-range-track {
+    height: 6px;
   }
   input[type="range"].studio-slider::-moz-range-thumb {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
   }
 }
 
@@ -149,9 +205,10 @@ input[type="range"].studio-slider::-moz-range-thumb {
 
 .studio-input {
   width: 100%;
+  min-height: 40px;
   background-color: #111214;
   border: 1px solid #2b2e37;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 8px 10px;
   font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
   color: #eceef2;
@@ -160,8 +217,9 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 @media (min-width: 1024px) {
   .studio-input {
-    padding: 6px 8px;
-    font-size: 12px;
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 12.5px;
   }
 }
 .studio-input:focus {
@@ -257,42 +315,46 @@ input[type="range"].studio-slider::-moz-range-thumb {
   flex-wrap: nowrap;
   justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding: 3px 6px;
+  padding: 5px 8px 3px;
   border-bottom: none;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.fs-row-diag::-webkit-scrollbar {
-  display: none;
 }
 
 .fs-group {
   display: flex;
-  flex: auto;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 .fs-row-tools .fs-group {
-  flex: auto;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fs-row-tools .fs-group::-webkit-scrollbar {
+  display: none;
 }
 .fs-row-diag .fs-group:first-child {
-  flex: none;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
   justify-content: flex-start;
-  gap: 3px;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fs-row-diag .fs-group:first-child::-webkit-scrollbar {
+  display: none;
 }
 .fs-row-diag .fs-group:first-child .fs-pill {
   flex: none;
 }
 .fs-row-diag .fs-group:last-child {
-  flex: none;
+  flex: 0 0 auto;
   justify-content: flex-end;
-  gap: 3px;
+  gap: 4px;
   margin-left: auto;
 }
 
@@ -302,31 +364,32 @@ input[type="range"].studio-slider::-moz-range-thumb {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  gap: 4px;
-  height: 26px;
+  gap: 5px;
+  height: 36px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   font-family: inherit;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition: background-color 150ms ease, color 150ms ease;
 }
 
 .fs-pill {
   background: var(--fs-btn-bg);
   color: #f3f4f6;
-  padding: 3px 7px;
+  padding: 0 10px;
   font-weight: 500;
-  font-size: 8px !important;
+  font-size: 11px !important;
   line-height: 1;
 }
 .fs-pill:hover {
   background: var(--fs-btn-hover);
 }
 .fs-pill svg {
-  width: 12px;
-  height: 12px;
+  width: 15px;
+  height: 15px;
   stroke: currentColor;
   fill: none;
   stroke-width: 1.8px;
@@ -338,16 +401,16 @@ input[type="range"].studio-slider::-moz-range-thumb {
   background: var(--fs-btn-bg);
   color: #f3f4f6;
   border: none;
-  width: 26px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
   padding: 0;
 }
 .fs-icon-btn:hover {
   background: var(--fs-btn-hover);
 }
 .fs-icon-btn svg {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
   fill: none;
   stroke-width: 2px;
@@ -359,17 +422,17 @@ input[type="range"].studio-slider::-moz-range-thumb {
   background: var(--fs-accent);
   color: #fff;
   border: none;
-  padding: 3px 9px;
+  padding: 0 13px;
   font-weight: 600;
-  font-size: 11px !important;
+  font-size: 12px !important;
   line-height: 1;
 }
 .fs-print-btn:hover {
   background: var(--fs-accent-hover);
 }
 .fs-print-btn svg {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
   fill: none;
   stroke-width: 2px;
@@ -379,15 +442,11 @@ input[type="range"].studio-slider::-moz-range-thumb {
 
 .fs-row-tools {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.fs-row-tools::-webkit-scrollbar {
-  display: none;
+  gap: 4px 6px;
+  padding: 3px 8px 6px;
 }
 
 .fs-tool {
@@ -395,17 +454,18 @@ input[type="range"].studio-slider::-moz-range-thumb {
   flex: none;
   justify-content: center;
   align-items: center;
-  gap: 4px;
-  width: 34px;
-  min-width: 28px;
-  height: 32px;
+  gap: 5px;
+  width: 40px;
+  min-width: 36px;
+  height: 38px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: #f3f4f6;
-  font: 500 11px/1 inherit !important;
+  font: 500 12px/1 inherit !important;
   cursor: pointer;
+  touch-action: manipulation;
   transition: background-color 150ms ease, color 150ms ease;
 }
 .fs-tool:hover {
@@ -420,8 +480,8 @@ input[type="range"].studio-slider::-moz-range-thumb {
   color: var(--fs-text-dim);
 }
 .fs-tool svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   stroke: currentColor;
   fill: none;
   stroke-width: 1.8px;
@@ -432,27 +492,28 @@ input[type="range"].studio-slider::-moz-range-thumb {
 .fs-tool-layers {
   flex: none;
   width: auto;
-  gap: 4px;
-  padding: 0 7px;
+  min-width: 48px;
+  gap: 5px;
+  padding: 0 10px;
   color: #e5e7eb;
   font-weight: 500;
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 
 .fs-sep {
   flex-shrink: 0;
   width: 1px;
-  height: 20px;
-  margin: 0 3px;
+  height: 24px;
+  margin: 0 4px;
   background: var(--fs-bar-border);
 }
 
 .fs-topbar svg {
-  width: 16px !important;
-  height: 16px !important;
+  width: 17px !important;
+  height: 17px !important;
 }
 .fs-row-tools svg {
-  width: 18px !important;
-  height: 18px !important;
+  width: 19px !important;
+  height: 19px !important;
 }
 

@@ -19,7 +19,12 @@ import {
   VerticalAlign,
 } from '../types/studio';
 import { buildCurveLut } from './curveMath';
-import { renderMarkdownElementToCanvas, type ObstacleRectPx } from './markdownCanvas';
+import {
+  computeDecoMetrics,
+  renderElementDecorations,
+  renderMarkdownElementToCanvas,
+  type ObstacleRectPx,
+} from './markdownCanvas';
 import { applySvgRenderOverrides } from '../utils/svgSanitizer';
 
 // Cache decoded HTMLImageElements so previews stay instantaneous
@@ -754,6 +759,7 @@ interface TextDrawOpts {
   borderWidthPx: number;
   borderRadiusPx: number;
   invert?: boolean;
+  skipBg?: boolean;
   boxHPx?: number;
 }
 
@@ -817,7 +823,7 @@ function drawStyledText(
     maxLineWidth() > innerW + 1 || (opts.boxHPx ? contentH + opts.paddingPx * 2 > opts.boxHPx + 1 : false);
   if (overflow) warnings.push('Text overflows box bounds — enable wrap or shrink-to-fit.');
 
-  if (opts.invert) {
+  if (opts.invert && !opts.skipBg) {
     ctx.fillStyle = '#000000';
     roundRectCanvas(ctx, 0, 0, maxW, boxH, opts.borderRadiusPx);
     ctx.fill();
@@ -927,8 +933,16 @@ function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: numbe
   ctx.strokeStyle = fg;
   ctx.fillStyle = fg;
   ctx.lineWidth = sw;
-  if (el.dashed) {
+  const dashMode = el.dash ?? (el.dashed ? 'dashed' : 'solid');
+  if (dashMode === 'none') {
+    if (el.kind === 'line' || !el.fill) return;
+    ctx.setLineDash([]);
+  } else if (dashMode === 'dashed') {
     ctx.setLineDash([Math.max(4, sw * 4), Math.max(3, sw * 3)]);
+  } else if (dashMode === 'dotted') {
+    ctx.setLineDash([Math.max(1, sw), Math.max(2, sw * 2)]);
+  } else if (dashMode === 'dashdot') {
+    ctx.setLineDash([Math.max(4, sw * 4), Math.max(2, sw * 2), Math.max(1, sw), Math.max(2, sw * 2)]);
   } else {
     ctx.setLineDash([]);
   }
@@ -1151,6 +1165,100 @@ export async function renderScene(
         ctx.translate(ex, ey);
       }
 
+      // Render shared Box & Rule Decoration if enabled on this element
+      const elDeco = el.type !== 'markdown' ? el.decoration : undefined;
+      const hasActiveDeco = Boolean(
+        elDeco &&
+          (elDeco.invert ||
+            elDeco.background.enabled ||
+            elDeco.border.enabled ||
+            elDeco.barLeft.enabled ||
+            elDeco.barRight.enabled ||
+            elDeco.barBefore.enabled ||
+            elDeco.barAfter.enabled)
+      );
+      if (elDeco && hasActiveDeco) {
+        const dm = computeDecoMetrics(elDeco, effScale);
+        const decoBoxH =
+          el.type === 'text' || el.type === 'counter'
+            ? Math.max(eh, (el.size || 4) * effScale * 1.4 + dm.insetTop + dm.insetBottom)
+            : eh;
+        renderElementDecorations(ctx, 0, 0, ew, decoBoxH, elDeco, dm, false, ew - dm.insetLeft - dm.insetRight);
+        ctx.translate(dm.insetLeft, dm.insetTop);
+        const innerW = Math.max(8, ew - dm.insetLeft - dm.insetRight);
+        const innerH = Math.max(8, decoBoxH - dm.insetTop - dm.insetBottom);
+        if (el.type === 'text') {
+          const t = el as TextElement;
+          const res = drawStyledText(ctx, t.text, innerW, {
+            fontSizePx: (t.size || 4) * effScale,
+            fontFamily: t.fontRef?.family || t.font || 'Plus Jakarta Sans',
+            weight: t.weight ?? (t.bold ? 700 : 400),
+            italic: t.italic,
+            align: t.align || 'left',
+            vAlign: t.vAlign || 'top',
+            lineHeight: t.lineHeight || 1.2,
+            trackingPx: (t.tracking || 0) * effScale,
+            wrap: t.wrap !== false,
+            shrinkToFit: Boolean(t.shrinkToFit),
+            paddingPx: 0,
+            border: false,
+            borderWidthPx: 0,
+            borderRadiusPx: 0,
+            invert: elDeco.invert ? true : Boolean(t.invert),
+            skipBg: true,
+            boxHPx: innerH,
+          });
+          if (res.warnings.length > 0) warnings[t.id] = res.warnings;
+          ctx.restore();
+          continue;
+        } else if (el.type === 'counter') {
+          const c = el as CounterElement;
+          const stamped = resolveCounterText(c, copyIndex, serialNumber);
+          const res = drawStyledText(ctx, stamped, innerW, {
+            fontSizePx: (c.size || 3) * effScale,
+            fontFamily: c.fontRef?.family || c.font || 'IBM Plex Mono',
+            weight: c.weight ?? (c.bold ? 700 : 400),
+            italic: c.italic,
+            align: c.align || 'center',
+            vAlign: c.vAlign || 'top',
+            lineHeight: c.lineHeight || 1.2,
+            trackingPx: (c.tracking || 0) * effScale,
+            wrap: c.wrap !== false,
+            shrinkToFit: Boolean(c.shrinkToFit),
+            paddingPx: 0,
+            border: false,
+            borderWidthPx: 0,
+            borderRadiusPx: 0,
+            invert: elDeco.invert ? true : Boolean(c.invert),
+            skipBg: true,
+            boxHPx: innerH,
+          });
+          if (res.warnings.length > 0) warnings[c.id] = res.warnings;
+          ctx.restore();
+          continue;
+        } else if (el.type === 'shape') {
+          drawShape(ctx, { ...(el as ShapeElement), w: innerW / effScale, h: innerH / effScale }, effScale);
+          ctx.restore();
+          continue;
+        } else if (el.type === 'barcode') {
+          const bc = await renderBarcodeCanvas(el as BarcodeElement, innerW, innerH);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(bc, 0, 0, innerW, innerH);
+          ctx.restore();
+          continue;
+        } else if (el.type === 'svg') {
+          try {
+            const svgCanvas = await renderSvgElementToCanvas(el as SvgElement, innerW, innerH, scene.dither, scene.density);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(svgCanvas, 0, 0, innerW, innerH);
+          } catch {
+            drawMissingAssetPlaceholder(ctx, 0, 0, innerW, innerH, 'SVG ERR', effScale);
+          }
+          ctx.restore();
+          continue;
+        }
+      }
+
       if (el.type === 'text') {
         const t = el as TextElement;
         const padPx = (t.padding ?? (t.border || t.invert ? Math.max(0.6, t.size * 0.16) : 0)) * effScale;
@@ -1199,7 +1307,21 @@ export async function renderScene(
       } else if (el.type === 'shape') {
         drawShape(ctx, el as ShapeElement, effScale);
       } else if (el.type === 'barcode') {
-        const bc = await renderBarcodeCanvas(el as BarcodeElement, ew, eh);
+        const bEl = el as BarcodeElement;
+        const bWarnings: string[] = [];
+        if (bEl.x < 1.5 || bEl.x + bEl.w > scene.label.w - 1.5) {
+          bWarnings.push('Quiet zone below 1.5 mm at label edge — scanners may fail.');
+        }
+        if (bEl.format === 'qr' && Math.min(bEl.w, bEl.h || bEl.w) < 12) {
+          bWarnings.push('QR code under 12 mm may lose scan reliability.');
+        } else if (bEl.format !== 'qr' && bEl.w < 18) {
+          bWarnings.push('Narrow 1D barcode (< 18 mm) may fail optical scans.');
+        }
+        if (bEl.invert) {
+          bWarnings.push('Inverted barcode polarity — verify scanner supports light-on-dark.');
+        }
+        if (bWarnings.length > 0) warnings[bEl.id] = bWarnings;
+        const bc = await renderBarcodeCanvas(bEl, ew, eh);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(bc, 0, 0, ew, eh);
       } else if (el.type === 'markdown') {

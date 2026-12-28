@@ -354,7 +354,7 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
     >
       {/* Sub-toolbar */}
       <div className="h-11 shrink-0 px-3 lg:px-4 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"

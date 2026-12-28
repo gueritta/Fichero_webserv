@@ -111,44 +111,44 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           }
         }}
         title="Drag to resize bottom panel (double-click to toggle maximize)"
-        className={`h-4 w-full cursor-row-resize flex items-center justify-center shrink-0 touch-none select-none border-b border-[#1f2229] transition-colors group ${
+        className={`h-6 w-full cursor-row-resize flex items-center justify-center shrink-0 touch-none select-none border-b border-[#1f2229] transition-colors group ${
           resizing ? 'bg-[#e85d2a]/25' : 'bg-[#14151a] hover:bg-[#1f222a]'
         }`}
       >
         <div
-          className={`flex items-center justify-center px-3 py-0.5 rounded-full transition-colors ${
+          className={`flex items-center justify-center px-5 py-1 rounded-full transition-colors ${
             resizing
               ? 'bg-[#e85d2a]/30 text-[#ff8b5e]'
               : 'text-[#6c7484] group-hover:text-[#d5d9e2] group-hover:bg-[#2a2e38]'
           }`}
         >
-          <GripHorizontal className="w-4 h-3" />
+          <GripHorizontal className="w-5 h-3.5" />
         </div>
       </div>
 
       {/* Shared Inspector | Layers Menu Header */}
-      <div className="h-9 shrink-0 px-2.5 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="h-[48px] shrink-0 px-2.5 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onTabChange('inspector')}
-            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+            className={`min-h-[36px] px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               activeTab === 'inspector' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             } ${!hasSelection && activeTab !== 'inspector' ? 'opacity-70' : ''}`}
           >
-            <SlidersHorizontal className="w-3 h-3" />
+            <SlidersHorizontal className="w-3.5 h-3.5" />
             Inspector
           </button>
           <button
             type="button"
             onClick={() => onTabChange('layers')}
-            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+            className={`min-h-[36px] px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               activeTab === 'layers' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             }`}
           >
-            <Layers className="w-3 h-3" />
+            <Layers className="w-3.5 h-3.5" />
             <span>Layers</span>
-            <span className="font-mono text-[10px] text-[#7f8796]">({elementCount})</span>
+            <span className="font-mono text-[11px] text-[#7f8796]">({elementCount})</span>
           </button>
         </div>
 
@@ -157,27 +157,27 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             type="button"
             onClick={onToggleExpandMobile}
             title={expandedMobile ? 'Restore height' : 'Maximize panel'}
-            className="p-1.5 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731]"
+            className="min-w-[38px] min-h-[38px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            {expandedMobile ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {expandedMobile ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
           <button
             type="button"
             onClick={onClose}
             title="Collapse panel"
             aria-label="Collapse panel"
-            className="p-1.5 rounded text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
+            className="min-w-[38px] min-h-[38px] rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            <ChevronDown className="w-4 h-4" />
+            <ChevronDown className="w-[18px] h-[18px]" />
           </button>
           <button
             type="button"
             onClick={onClose}
             title="Close panel"
             aria-label="Close panel"
-            className="p-1.5 rounded text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
+            className="min-w-[38px] min-h-[38px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>

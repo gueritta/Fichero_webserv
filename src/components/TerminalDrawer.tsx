@@ -196,8 +196,8 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
       </div>
 
       {/* Header bar */}
-      <div className="h-9 shrink-0 px-2.5 sm:px-3 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="h-10 shrink-0 px-2.5 sm:px-3 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1">
           <Terminal className="w-3.5 h-3.5 text-[#e85d2a] mr-1 hidden sm:block" />
           {(
             [

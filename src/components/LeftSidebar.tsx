@@ -106,15 +106,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     >
       {/* Compact segmented tab bar */}
       <div className="p-2.5 border-b border-[#292c34]">
-        <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-md bg-[#111214] border border-[#262932]">
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-[#111214] border border-[#262932]">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => onTabChange(t.id)}
               className={`${
-                isSheet ? 'py-2.5 text-[11px]' : 'py-1.5 text-[10px]'
-              } font-medium rounded transition-colors whitespace-nowrap ${
+                isSheet ? 'min-h-[42px] text-[11.5px]' : 'min-h-[34px] text-[10.5px]'
+              } font-medium rounded-md transition-colors whitespace-nowrap ${
                 activeTab === t.id
                   ? 'bg-[#262932] text-white'
                   : 'text-[#8e96a6] hover:text-[#eceef2]'
@@ -186,27 +186,27 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
             <div className="space-y-1.5">
               <div className="text-[11px] font-medium text-[#98a0ae]">Shapes</div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => onAddElement('line')}
-                  className="py-2 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center gap-1 text-[11px] text-[#d5d9e2]"
+                  className="min-h-[54px] py-2.5 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center justify-center gap-1.5 text-[11.5px] text-[#d5d9e2]"
                 >
-                  <Minus className="w-3.5 h-3.5" /> Line
+                  <Minus className="w-4 h-4" /> Line
                 </button>
                 <button
                   type="button"
                   onClick={() => onAddElement('rect')}
-                  className="py-2 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center gap-1 text-[11px] text-[#d5d9e2]"
+                  className="min-h-[54px] py-2.5 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center justify-center gap-1.5 text-[11.5px] text-[#d5d9e2]"
                 >
-                  <Square className="w-3.5 h-3.5" /> Rect
+                  <Square className="w-4 h-4" /> Rect
                 </button>
                 <button
                   type="button"
                   onClick={() => onAddElement('ellipse')}
-                  className="py-2 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center gap-1 text-[11px] text-[#d5d9e2]"
+                  className="min-h-[54px] py-2.5 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-center justify-center gap-1.5 text-[11.5px] text-[#d5d9e2]"
                 >
-                  <Circle className="w-3.5 h-3.5" /> Oval
+                  <Circle className="w-4 h-4" /> Oval
                 </button>
               </div>
             </div>
@@ -235,10 +235,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 Insert tonal calibration photo
               </button>
 
-              <div className="grid grid-cols-2 gap-1.5 pt-1">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 {onUploadSvgFile && (
-                  <label className="py-1.5 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] text-[11px] text-[#d5d9e2] flex items-center justify-center gap-1 cursor-pointer">
-                    <PenTool className="w-3 h-3 text-[#e85d2a]" />
+                  <label className="min-h-[40px] py-2 px-2.5 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] text-[11.5px] text-[#d5d9e2] flex items-center justify-center gap-1.5 cursor-pointer">
+                    <PenTool className="w-3.5 h-3.5 text-[#e85d2a]" />
                     .svg file
                     <input
                       type="file"
@@ -253,8 +253,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </label>
                 )}
                 {onUploadMarkdownFile && (
-                  <label className="py-1.5 px-2 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] text-[11px] text-[#d5d9e2] flex items-center justify-center gap-1 cursor-pointer">
-                    <FileText className="w-3 h-3 text-[#e85d2a]" />
+                  <label className="min-h-[40px] py-2 px-2.5 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] text-[11.5px] text-[#d5d9e2] flex items-center justify-center gap-1.5 cursor-pointer">
+                    <FileText className="w-3.5 h-3.5 text-[#e85d2a]" />
                     .md / .txt
                     <input
                       type="file"
@@ -323,13 +323,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <button
                 type="button"
                 onClick={onTrimHeight}
-                className="w-full py-1.5 px-3 rounded-md bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[11px] text-[#d5d9e2] flex items-center justify-center gap-1.5"
+                className="w-full min-h-[38px] py-2 px-3 rounded-lg bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[11.5px] text-[#d5d9e2] flex items-center justify-center gap-1.5"
               >
                 <Scissors className="w-3.5 h-3.5" />
                 Fit height to ink
               </button>
 
-              <div className="grid grid-cols-2 gap-1 pt-1">
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
                 {[
                   { label: '50×40', w: 50, h: 40 },
                   { label: '50×30', w: 50, h: 30 },
@@ -340,7 +340,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     key={p.label}
                     type="button"
                     onClick={() => onUpdateScene({ label: { w: p.w, h: p.h } }, `Preset ${p.label} mm`)}
-                    className="py-1 rounded bg-[#111214] hover:bg-[#1e2026] border border-[#262932] text-[10px] font-mono text-[#98a0ae] hover:text-[#eceef2]"
+                    className="min-h-[36px] py-1.5 rounded-md bg-[#111214] hover:bg-[#1e2026] border border-[#262932] text-[11px] font-mono text-[#98a0ae] hover:text-[#eceef2]"
                   >
                     {p.label} mm
                   </button>
@@ -570,22 +570,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         {sn.elements.length} {sn.elements.length === 1 ? 'element' : 'elements'}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => onInsertSnippet(sn)}
-                        className="p-1.5 rounded bg-[#2a2d36] hover:bg-[#e85d2a] text-white transition-colors"
+                        className="min-w-[36px] min-h-[36px] rounded-lg bg-[#2a2d36] hover:bg-[#e85d2a] text-white transition-colors flex items-center justify-center"
                         title="Insert snippet"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteSnippet(sn.id)}
-                        className="p-1.5 rounded text-[#7f8796] hover:text-[#e85d2a] hover:bg-[#e85d2a]/10 transition-colors"
+                        className="min-w-[36px] min-h-[36px] rounded-lg text-[#7f8796] hover:text-[#e85d2a] hover:bg-[#e85d2a]/10 transition-colors flex items-center justify-center"
                         title="Delete snippet"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -695,17 +695,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         type="button"
                         title="Load this job"
                         onClick={() => onRepeatJob(job)}
-                        className="p-1 rounded text-[#98a0ae] hover:text-white hover:bg-[#2a2d36]"
+                        className="min-w-[36px] min-h-[36px] rounded-lg text-[#98a0ae] hover:text-white hover:bg-[#2a2d36] flex items-center justify-center"
                       >
-                        <Repeat className="w-3.5 h-3.5" />
+                        <Repeat className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         title="Delete entry"
                         onClick={() => onDeleteJob(job.id)}
-                        className="p-1 rounded text-[#7f8796] hover:text-[#e85d2a]"
+                        className="min-w-[36px] min-h-[36px] rounded-lg text-[#7f8796] hover:text-[#e85d2a] hover:bg-[#e85d2a]/10 flex items-center justify-center"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                     <div className="text-[10px] text-[#98a0ae] flex items-center justify-between">

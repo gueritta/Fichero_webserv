@@ -41,7 +41,7 @@ function canvasLineCap(cap?: LineCapKind): CanvasLineCap {
  * Generates a pure 1-bit CanvasPattern for fills or strokes so grey density (0–100%)
  * and hatch/checkerboard/dot patterns survive the final label-level 1-bit threshold pass.
  */
-function createThermalFillStyle(
+export function createThermalFillStyle(
   ctx: CanvasRenderingContext2D,
   greyPercent: number,
   pattern: FillPatternKind,
@@ -642,7 +642,7 @@ function drawStyledBorder(
   ctx.restore();
 }
 
-interface DecoMetrics {
+export interface DecoMetrics {
   padT: number;
   padR: number;
   padB: number;
@@ -664,7 +664,7 @@ interface DecoMetrics {
   marginBottom: number;
 }
 
-function computeDecoMetrics(deco: ElementDecoration, effScale: number): DecoMetrics {
+export function computeDecoMetrics(deco: ElementDecoration, effScale: number): DecoMetrics {
   const s = resolveBorderSides(deco.border.sides);
   const borderW = deco.border.enabled ? Math.max(1, Math.round(deco.border.widthDots)) : 0;
   const padT = Math.round(Math.max(0, deco.paddingMm.top) * effScale);
@@ -704,7 +704,7 @@ function computeDecoMetrics(deco: ElementDecoration, effScale: number): DecoMetr
 }
 
 /** Draw background fill/invert, border, left/right vertical bars, and before/after horizontal bars cumulatively. */
-function renderElementDecorations(
+export function renderElementDecorations(
   ctx: CanvasRenderingContext2D,
   boxX: number,
   boxY: number,
