@@ -7,7 +7,8 @@ import type {
   MdBlockNode,
   StyleTargetKey,
 } from './types';
-import { buildMarkdownCssVars, ruleToInlineStyle } from './themes';
+import { buildMarkdownCssVars, greyToHex, resolveBorderSides, resolveElementDecoration, ruleToInlineStyle } from './themes';
+import type { ElementDecoration, RuleDecorationStyle } from './types';
 
 interface MarkdownRendererProps {
   blocks: MdBlockNode[];
@@ -112,12 +113,162 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     return override ? { ...base, ...override } : base;
   };
 
+  const cssRuleStyle = (r: RuleDecorationStyle, horiz: boolean, invert: boolean): React.CSSProperties => {
+    const color = invert && r.grey >= 50 ? '#ffffff' : greyToHex(r.grey);
+    const w = Math.max(1, r.style === 'double' ? Math.max(3, r.widthDots) : r.widthDots);
+    const borderType =
+      r.style === 'dotted'
+        ? 'dotted'
+        : r.style === 'double'
+          ? 'double'
+          : r.style === 'dashed' || r.style === 'dash-dot' || r.style === 'scissors'
+            ? 'dashed'
+            : 'solid';
+    if (horiz) {
+      const spanW =
+        r.span === 'custom'
+          ? `${Math.max(10, Math.min(100, r.spanPercent ?? 60))}%`
+          : r.span === 'content'
+            ? 'fit-content'
+            : '100%';
+      const alignSelf =
+        r.spanAlign === 'center' ? 'center' : r.spanAlign === 'right' ? 'flex-end' : 'flex-start';
+      return {
+        width: spanW,
+        minWidth: r.span === 'content' ? '40%' : undefined,
+        alignSelf,
+        borderTop: `${w}px ${borderType} ${color}`,
+      };
+    }
+    return {
+      width: 0,
+      alignSelf: 'stretch',
+      borderLeft: `${w}px ${borderType} ${color}`,
+      flexShrink: 0,
+    };
+  };
+
+  const backgroundStyleForDeco = (deco: ElementDecoration): React.CSSProperties => {
+    if (deco.invert) {
+      return { backgroundColor: '#000000', color: '#ffffff' };
+    }
+    if (!deco.background.enabled) return {};
+    const c = greyToHex(deco.background.grey);
+    const pat = deco.background.pattern;
+    if (pat === 'hatch-diag') {
+      return {
+        backgroundImage: `repeating-linear-gradient(-45deg, ${c} 0, ${c} 1px, transparent 1px, transparent 5px)`,
+      };
+    }
+    if (pat === 'hatch-cross') {
+      return {
+        backgroundImage: `repeating-linear-gradient(45deg, ${c} 0, ${c} 1px, transparent 1px, transparent 6px), repeating-linear-gradient(-45deg, ${c} 0, ${c} 1px, transparent 1px, transparent 6px)`,
+      };
+    }
+    if (pat === 'checkerboard') {
+      return {
+        backgroundImage: `linear-gradient(45deg, ${c} 25%, transparent 25%), linear-gradient(-45deg, ${c} 25%, transparent 25%), linear-gradient(45deg, transparent 75%, ${c} 75%), linear-gradient(-45deg, transparent 75%, ${c} 75%)`,
+        backgroundSize: '8px 8px',
+        backgroundPosition: '0 0, 0 4px, 4px -4px, -4px 0',
+      };
+    }
+    if (pat === 'dots' || pat === 'dither-ordered') {
+      return {
+        backgroundImage: `radial-gradient(${c} 1px, transparent 1px)`,
+        backgroundSize: '4px 4px',
+      };
+    }
+    return { backgroundColor: c };
+  };
+
+  const decorateWrapperStyle = (deco: ElementDecoration, mmToPx = 6): React.CSSProperties => {
+    const style: React.CSSProperties = {
+      marginTop: `${Math.max(0, deco.marginMm.top * mmToPx)}px`,
+      marginBottom: `${Math.max(0, deco.marginMm.bottom * mmToPx)}px`,
+      paddingTop: `${Math.max(0, deco.paddingMm.top * mmToPx)}px`,
+      paddingRight: `${Math.max(0, deco.paddingMm.right * mmToPx)}px`,
+      paddingBottom: `${Math.max(0, deco.paddingMm.bottom * mmToPx)}px`,
+      paddingLeft: `${Math.max(0, deco.paddingMm.left * mmToPx)}px`,
+      ...backgroundStyleForDeco(deco),
+    };
+    if (deco.border.enabled) {
+      const b = deco.border;
+      const sides = resolveBorderSides(b.sides);
+      const bw = b.style === 'double' ? Math.max(3, b.widthDots) : Math.max(1, b.widthDots);
+      const bs =
+        b.style === 'dotted'
+          ? 'dotted'
+          : b.style === 'double'
+            ? 'double'
+            : b.style === 'dashed' || b.style === 'dash-dot' || b.style === 'scissors'
+              ? 'dashed'
+              : 'solid';
+      const bc = deco.invert && b.grey >= 50 ? '#ffffff' : greyToHex(b.grey);
+      const val = `${bw}px ${bs} ${bc}`;
+      style.borderTop = sides.top ? val : 'none';
+      style.borderRight = sides.right ? val : 'none';
+      style.borderBottom = sides.bottom ? val : 'none';
+      style.borderLeft = sides.left ? val : 'none';
+      if (b.cornerStyle === 'rounded') style.borderRadius = `${Math.max(0, b.radiusDots)}px`;
+      if (b.cornerStyle === 'chamfer' && b.radiusDots > 0) {
+        const r = Math.round(b.radiusDots);
+        style.clipPath = `polygon(${r}px 0, calc(100% - ${r}px) 0, 100% ${r}px, 100% calc(100% - ${r}px), calc(100% - ${r}px) 100%, ${r}px 100%, 0 calc(100% - ${r}px), 0 ${r}px)`;
+      }
+    }
+    return style;
+  };
+
   const renderBlock = (block: MdBlockNode, isNested = false): React.ReactNode => {
     const key = blockToStyleKey(block);
     const merged = mergeRule(key, block.id);
-    const inlineStyle = ruleToInlineStyle(merged);
+    const hasExplicitDeco = Boolean(merged.decoration);
+    const deco = hasExplicitDeco ? resolveElementDecoration(merged, key) : null;
+    const inlineStyle = deco
+      ? {
+          ...ruleToInlineStyle(merged),
+          border: 'none',
+          backgroundColor: 'transparent',
+          marginTop: 0,
+          marginBottom: 0,
+          paddingLeft: 0,
+          paddingRight: 0,
+          paddingTop: 0,
+          paddingBottom: 0,
+          color: deco.invert ? '#ffffff' : merged.color,
+        }
+      : ruleToInlineStyle(merged);
     const isSelected = selectedBlockId === block.id;
     const hasOverride = Boolean(blockOverrides[block.id] && Object.keys(blockOverrides[block.id]).length > 0);
+
+    const wrapWithDeco = (node: React.ReactNode) => {
+      if (!deco) return node;
+      return (
+        <div
+          style={{
+            ...decorateWrapperStyle(deco),
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0,
+          }}
+        >
+          {deco.barBefore.enabled && (
+            <div style={{ ...cssRuleStyle(deco.barBefore, true, deco.invert), marginBottom: `${deco.barBefore.offsetDots}px` }} />
+          )}
+          <div style={{ display: 'flex', alignItems: 'stretch', width: '100%' }}>
+            {deco.barLeft.enabled && (
+              <div style={{ ...cssRuleStyle(deco.barLeft, false, deco.invert), marginRight: `${deco.barLeft.offsetDots}px` }} />
+            )}
+            <div style={{ flex: 1, minWidth: 0 }}>{node}</div>
+            {deco.barRight.enabled && (
+              <div style={{ ...cssRuleStyle(deco.barRight, false, deco.invert), marginLeft: `${deco.barRight.offsetDots}px` }} />
+            )}
+          </div>
+          {deco.barAfter.enabled && (
+            <div style={{ ...cssRuleStyle(deco.barAfter, true, deco.invert), marginTop: `${deco.barAfter.offsetDots}px` }} />
+          )}
+        </div>
+      );
+    };
 
     const selectableProps = onSelectBlock && !isNested
       ? {
@@ -152,9 +303,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       return (
         <div key={block.id} {...selectableProps}>
           {overrideBadge}
-          <Tag style={{ ...inlineStyle, marginTop: isNested ? 0 : inlineStyle.marginTop }}>
-            {renderInline(block.children)}
-          </Tag>
+          {wrapWithDeco(
+            <Tag style={{ ...inlineStyle, marginTop: isNested ? 0 : inlineStyle.marginTop }}>
+              {renderInline(block.children)}
+            </Tag>
+          )}
         </div>
       );
     }
@@ -163,7 +316,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       return (
         <div key={block.id} {...selectableProps}>
           {overrideBadge}
-          <p style={inlineStyle}>{renderInline(block.children)}</p>
+          {wrapWithDeco(<p style={inlineStyle}>{renderInline(block.children)}</p>)}
         </div>
       );
     }
@@ -172,9 +325,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       return (
         <div key={block.id} {...selectableProps}>
           {overrideBadge}
-          <blockquote style={inlineStyle}>
-            {block.children.map((child) => renderBlock(child, true))}
-          </blockquote>
+          {wrapWithDeco(
+            <blockquote style={inlineStyle}>
+              {block.children.map((child) => renderBlock(child, true))}
+            </blockquote>
+          )}
         </div>
       );
     }
@@ -184,20 +339,22 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       return (
         <div key={block.id} {...selectableProps}>
           {overrideBadge}
-          <ListTag
-            style={{
-              ...inlineStyle,
-              listStyleType: block.ordered ? 'decimal' : 'disc',
-              listStylePosition: 'outside',
-              paddingLeft: `${Math.max(18, merged.paddingX)}px`,
-            }}
-          >
-            {block.items.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: `${Math.max(3, styleConfig.container.paragraphGap * 0.3)}px` }}>
-                {renderInline(item)}
-              </li>
-            ))}
-          </ListTag>
+          {wrapWithDeco(
+            <ListTag
+              style={{
+                ...inlineStyle,
+                listStyleType: block.ordered ? 'decimal' : 'disc',
+                listStylePosition: 'outside',
+                paddingLeft: `${deco ? 18 : Math.max(18, merged.paddingX)}px`,
+              }}
+            >
+              {block.items.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: `${Math.max(3, styleConfig.container.paragraphGap * 0.3)}px` }}>
+                  {renderInline(item)}
+                </li>
+              ))}
+            </ListTag>
+          )}
         </div>
       );
     }
@@ -206,99 +363,121 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       return (
         <div key={block.id} {...selectableProps}>
           {overrideBadge}
-          <pre
-            style={{
-              ...inlineStyle,
-              overflowX: 'auto',
-              whiteSpace: 'pre',
-            }}
-          >
-            {block.lang && (
-              <div className="text-[10px] opacity-55 mb-1.5 font-mono uppercase tracking-wider select-none">
-                {block.lang}
-              </div>
-            )}
-            <code style={{ fontFamily: 'inherit' }}>{block.value}</code>
-          </pre>
+          {wrapWithDeco(
+            <pre
+              style={{
+                ...inlineStyle,
+                overflowX: 'auto',
+                whiteSpace: 'pre',
+              }}
+            >
+              {block.lang && (
+                <div className="text-[10px] opacity-55 mb-1.5 font-mono uppercase tracking-wider select-none">
+                  {block.lang}
+                </div>
+              )}
+              <code style={{ fontFamily: 'inherit' }}>{block.value}</code>
+            </pre>
+          )}
         </div>
       );
     }
 
     if (block.type === 'hr') {
+      const hrHasBar = deco && (deco.barBefore.enabled || deco.barAfter.enabled);
       return (
         <div key={block.id} {...selectableProps} style={{ paddingTop: 4, paddingBottom: 4 }}>
           {overrideBadge}
-          <hr
-            style={{
-              border: 'none',
-              marginTop: `${merged.marginTop}px`,
-              marginBottom: `${merged.marginBottom}px`,
-              borderTop: `${Math.max(1, merged.borderWidth || 1)}px ${merged.borderStyle === 'none' ? 'solid' : merged.borderStyle} ${merged.borderColor || '#d0d7de'}`,
-            }}
-          />
+          {deco ? (
+            wrapWithDeco(
+              hrHasBar ? (
+                <div style={{ height: 0 }} />
+              ) : (
+                <hr
+                  style={{
+                    border: 'none',
+                    borderTop: `${merged.borderStyle === 'double' ? Math.max(3, merged.borderWidth || 3) : Math.max(1, merged.borderWidth || 1)}px ${merged.borderStyle === 'none' ? 'solid' : merged.borderStyle} ${merged.borderColor || '#000000'}`,
+                  }}
+                />
+              )
+            )
+          ) : (
+            <hr
+              style={{
+                border: 'none',
+                marginTop: `${merged.marginTop}px`,
+                marginBottom: `${merged.marginBottom}px`,
+                borderTop: `${merged.borderStyle === 'double' ? Math.max(3, merged.borderWidth || 3) : Math.max(1, merged.borderWidth || 1)}px ${merged.borderStyle === 'none' ? 'solid' : merged.borderStyle} ${merged.borderColor || '#d0d7de'}`,
+              }}
+            />
+          )}
         </div>
       );
     }
 
     if (block.type === 'table') {
       const cellBorder =
-        merged.borderStyle !== 'none' && merged.borderWidth > 0
-          ? `${merged.borderWidth}px ${merged.borderStyle} ${merged.borderColor}`
-          : '1px solid #d0d7de';
+        deco?.border.enabled
+          ? `${Math.max(1, Math.min(3, deco.border.widthDots))}px solid ${deco.invert && deco.border.grey >= 50 ? '#ffffff' : greyToHex(deco.border.grey)}`
+          : merged.borderStyle !== 'none' && merged.borderWidth > 0
+            ? `${merged.borderWidth}px ${merged.borderStyle} ${merged.borderColor}`
+            : '1px solid #d0d7de';
       return (
         <div key={block.id} {...selectableProps} className={`${selectableProps.className || ''} overflow-x-auto`}>
           {overrideBadge}
-          <table
-            style={{
-              width: '100%',
-              borderCollapse: 'collapse',
-              marginTop: `${merged.marginTop}px`,
-              marginBottom: `${merged.marginBottom}px`,
-              fontFamily: `"${merged.fontFamily}", system-ui, sans-serif`,
-              fontSize: `${merged.fontSize}px`,
-              lineHeight: merged.lineHeight,
-              color: merged.color,
-              backgroundColor: merged.backgroundColor,
-              borderRadius: `${merged.borderRadius}px`,
-              overflow: 'hidden',
-            }}
-          >
-            <thead>
-              <tr>
-                {block.headers.map((h, i) => (
-                  <th
-                    key={i}
-                    style={{
-                      textAlign: block.alignments[i] || 'left',
-                      padding: `${merged.paddingY}px ${merged.paddingX}px`,
-                      border: cellBorder,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {renderInline(h)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rIdx) => (
-                <tr key={rIdx}>
-                  {row.map((cell, cIdx) => (
-                    <td
-                      key={cIdx}
+          {wrapWithDeco(
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                marginTop: deco ? 0 : `${merged.marginTop}px`,
+                marginBottom: deco ? 0 : `${merged.marginBottom}px`,
+                fontFamily: `"${merged.fontFamily}", system-ui, sans-serif`,
+                fontSize: `${merged.fontSize}px`,
+                lineHeight: merged.lineHeight,
+                color: deco?.invert ? '#ffffff' : merged.color,
+                backgroundColor: deco ? 'transparent' : merged.backgroundColor,
+                borderRadius: deco ? 0 : `${merged.borderRadius}px`,
+                overflow: 'hidden',
+              }}
+            >
+              <thead>
+                <tr>
+                  {block.headers.map((h, i) => (
+                    <th
+                      key={i}
                       style={{
-                        textAlign: block.alignments[cIdx] || 'left',
+                        textAlign: block.alignments[i] || 'left',
                         padding: `${merged.paddingY}px ${merged.paddingX}px`,
                         border: cellBorder,
+                        fontWeight: 700,
                       }}
                     >
-                      {renderInline(cell)}
-                    </td>
+                      {renderInline(h)}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {block.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={cIdx}
+                        style={{
+                          textAlign: block.alignments[cIdx] || 'left',
+                          padding: `${merged.paddingY}px ${merged.paddingX}px`,
+                          border: cellBorder,
+                        }}
+                      >
+                        {renderInline(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       );
     }
@@ -314,10 +493,16 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         ...cssVars,
         maxWidth: 'var(--md-max-w)',
         padding: 'var(--md-pad-y) var(--md-pad-x)',
+        marginTop: 'var(--md-margin-y)',
+        marginBottom: 'var(--md-margin-y)',
         backgroundColor: 'var(--md-bg)',
-        border: 'var(--md-border)',
+        borderTop: 'var(--md-border-top)',
+        borderRight: 'var(--md-border-right)',
+        borderBottom: 'var(--md-border-bottom)',
+        borderLeft: 'var(--md-border-left)',
         borderRadius: 'var(--md-radius)',
         fontFamily: 'var(--md-base-font)',
+        textAlign: styleConfig.container.textAlign || 'left',
         display: 'flex',
         flexDirection: 'column',
         gap: 'calc(var(--md-gap) * 0.25)',

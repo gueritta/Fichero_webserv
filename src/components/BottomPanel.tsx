@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
+  GripHorizontal,
   Layers,
   Maximize2,
   Minimize2,
@@ -37,20 +38,32 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   onClose,
 }) => {
   const dragStartRef = useRef<{ y: number; h: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
 
   if (!open) return null;
 
+  const clampHeight = (raw: number) => {
+    const maxH = Math.max(260, Math.floor(window.innerHeight * 0.85));
+    return Math.round(Math.max(150, Math.min(maxH, raw)));
+  };
+
   const handlePointerDownResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-    dragStartRef.current = { y: e.clientY, h: height };
+    const startH = expandedMobile ? Math.floor(window.innerHeight * 0.74) : height;
+    dragStartRef.current = { y: e.clientY, h: startH };
+    setResizing(true);
+    if (expandedMobile) {
+      onToggleExpandMobile();
+      onResize(clampHeight(startH));
+    }
   };
 
   const handlePointerMoveResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
     const delta = dragStartRef.current.y - e.clientY;
-    const maxH = Math.max(240, Math.floor(window.innerHeight * 0.68));
-    onResize(Math.max(150, Math.min(maxH, dragStartRef.current.h + delta)));
+    onResize(clampHeight(dragStartRef.current.h + delta));
   };
 
   const handlePointerUpResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -61,11 +74,12 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       // ignore
     }
     dragStartRef.current = null;
+    setResizing(false);
   };
 
   const computedHeight = expandedMobile
     ? '74dvh'
-    : `min(54dvh, ${Math.max(height, 340)}px)`;
+    : `clamp(150px, ${Math.round(height)}px, 85dvh)`;
 
   return (
     <section
@@ -73,16 +87,43 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       className="min-[900px]:hidden shrink-0 flex flex-col border-t border-[#2f333d] bg-[#111216] text-[#d5d9e2] z-20"
       aria-label="Inspector and Layers Panel"
     >
-      {/* Top Drag Resize Handle */}
+      {/* Prominent Top Drag Resize Handle */}
       <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize bottom panel"
+        aria-valuemin={150}
+        aria-valuemax={850}
+        aria-valuenow={Math.round(height)}
+        tabIndex={0}
         onPointerDown={handlePointerDownResize}
         onPointerMove={handlePointerMoveResize}
         onPointerUp={handlePointerUpResize}
         onPointerCancel={handlePointerUpResize}
-        title="Drag to resize panel"
-        className="h-1.5 w-full cursor-row-resize hover:bg-[#e85d2a]/60 transition-colors flex items-center justify-center shrink-0 touch-none"
+        onDoubleClick={onToggleExpandMobile}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            onResize(clampHeight(height + 24));
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            onResize(clampHeight(height - 24));
+          }
+        }}
+        title="Drag to resize bottom panel (double-click to toggle maximize)"
+        className={`h-4 w-full cursor-row-resize flex items-center justify-center shrink-0 touch-none select-none border-b border-[#1f2229] transition-colors group ${
+          resizing ? 'bg-[#e85d2a]/25' : 'bg-[#14151a] hover:bg-[#1f222a]'
+        }`}
       >
-        <div className="w-10 h-0.5 rounded-full bg-[#323642]" />
+        <div
+          className={`flex items-center justify-center px-3 py-0.5 rounded-full transition-colors ${
+            resizing
+              ? 'bg-[#e85d2a]/30 text-[#ff8b5e]'
+              : 'text-[#6c7484] group-hover:text-[#d5d9e2] group-hover:bg-[#2a2e38]'
+          }`}
+        >
+          <GripHorizontal className="w-4 h-3" />
+        </div>
       </div>
 
       {/* Shared Inspector | Layers Menu Header */}

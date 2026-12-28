@@ -1031,7 +1031,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       <span className="text-[#98a0ae]">Threshold bias</span>
                       <span className="font-mono tabular-nums text-[#eceef2]">{img.image.thresholdBias || 0}</span>
                     </div>
-                    <input type="range" min={-60} max={60} value={img.image.thresholdBias || 0} onChange={(e) => updateImageConfig(img, { thresholdBias: Number(e.target.value) }, false)} onMouseUp={(e) => updateImageConfig(img, { thresholdBias: Number((e.target as HTMLInputElement).value) }, true, 'Threshold bias')} className="w-full studio-slider" />
+                    <input
+                      type="range"
+                      min={-60}
+                      max={60}
+                      value={img.image.thresholdBias || 0}
+                      onChange={(e) => updateImageConfig(img, { thresholdBias: Number(e.target.value) }, false)}
+                      onPointerUp={(e) => updateImageConfig(img, { thresholdBias: Number((e.target as HTMLInputElement).value) }, true, 'Threshold bias')}
+                      onTouchEnd={(e) => updateImageConfig(img, { thresholdBias: Number((e.target as HTMLInputElement).value) }, true, 'Threshold bias')}
+                      onKeyUp={(e) => updateImageConfig(img, { thresholdBias: Number((e.target as HTMLInputElement).value) }, true, 'Threshold bias')}
+                      className="w-full studio-slider"
+                    />
                   </div>
                 </div>
               )}

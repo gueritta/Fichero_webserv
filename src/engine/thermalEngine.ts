@@ -19,11 +19,117 @@ import {
   VerticalAlign,
 } from '../types/studio';
 import { buildCurveLut } from './curveMath';
-import { renderMarkdownElementToCanvas } from './markdownCanvas';
+import { renderMarkdownElementToCanvas, type ObstacleRectPx } from './markdownCanvas';
 import { applySvgRenderOverrides } from '../utils/svgSanitizer';
 
-// Cache decoded HTMLImageElements so debounced previews stay instantaneous
+// Cache decoded HTMLImageElements so previews stay instantaneous
 const imgCache = new Map<string, Promise<HTMLImageElement>>();
+
+interface PreparedImageEntry {
+  baseLuma: Uint8Array;
+  histogram: number[];
+  width: number;
+  height: number;
+  sourceUrl: string;
+}
+
+// Bounded LRU cache of cropped/masked/rotated/resampled grayscale buffers
+// keyed by geometry + source + mask, so curve/filter/dither/threshold edits stay instantaneous.
+const MAX_PREP_CACHE_ENTRIES = 24;
+const imagePrepCache = new Map<string, PreparedImageEntry>();
+
+function hashStringFast(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${str.length}:${(h >>> 0).toString(36)}`;
+}
+
+function getPrepCache(key: string): PreparedImageEntry | undefined {
+  const entry = imagePrepCache.get(key);
+  if (!entry) return undefined;
+  // Refresh LRU order
+  imagePrepCache.delete(key);
+  imagePrepCache.set(key, entry);
+  return entry;
+}
+
+function setPrepCache(key: string, entry: PreparedImageEntry): void {
+  // Skip caching extremely huge tile canvases (> 4.5M pixels)
+  if (entry.width * entry.height > 4_500_000) return;
+  if (imagePrepCache.has(key)) {
+    imagePrepCache.delete(key);
+  } else if (imagePrepCache.size >= MAX_PREP_CACHE_ENTRIES) {
+    const oldest = imagePrepCache.keys().next().value;
+    if (oldest !== undefined) imagePrepCache.delete(oldest);
+  }
+  imagePrepCache.set(key, entry);
+}
+
+/**
+ * High-quality multi-step progressive downsampler.
+ * Stepping down by <= 2x per pass avoids aliasing/shimmer on photos and fine line art.
+ */
+function drawImageHighQuality(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const scaleX = sw / Math.max(1, dw);
+  const scaleY = sh / Math.max(1, dh);
+  if (scaleX <= 2.2 && scaleY <= 2.2) {
+    ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+
+  let curW = Math.max(1, Math.round(sw));
+  let curH = Math.max(1, Math.round(sh));
+  let tmp = document.createElement('canvas');
+  let nextW = Math.max(Math.round(dw), Math.ceil(curW / 2));
+  let nextH = Math.max(Math.round(dh), Math.ceil(curH / 2));
+  tmp.width = nextW;
+  tmp.height = nextH;
+  const t0 = tmp.getContext('2d')!;
+  t0.fillStyle = '#ffffff';
+  t0.fillRect(0, 0, nextW, nextH);
+  t0.imageSmoothingEnabled = true;
+  t0.imageSmoothingQuality = 'high';
+  t0.drawImage(source, sx, sy, sw, sh, 0, 0, nextW, nextH);
+  curW = nextW;
+  curH = nextH;
+
+  while (curW > dw * 2.2 || curH > dh * 2.2) {
+    nextW = Math.max(Math.round(dw), Math.ceil(curW / 2));
+    nextH = Math.max(Math.round(dh), Math.ceil(curH / 2));
+    if (nextW === curW && nextH === curH) break;
+    const step = document.createElement('canvas');
+    step.width = nextW;
+    step.height = nextH;
+    const sc = step.getContext('2d')!;
+    sc.fillStyle = '#ffffff';
+    sc.fillRect(0, 0, nextW, nextH);
+    sc.imageSmoothingEnabled = true;
+    sc.imageSmoothingQuality = 'high';
+    sc.drawImage(tmp, 0, 0, curW, curH, 0, 0, nextW, nextH);
+    tmp = step;
+    curW = nextW;
+    curH = nextH;
+  }
+
+  ctx.drawImage(tmp, 0, 0, curW, curH, dx, dy, dw, dh);
+}
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
   const existing = imgCache.get(src);
@@ -44,6 +150,11 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
 
 export function clearImageCacheFor(src: string): void {
   imgCache.delete(src);
+  for (const [key, entry] of imagePrepCache.entries()) {
+    if (entry.sourceUrl === src) {
+      imagePrepCache.delete(key);
+    }
+  }
 }
 
 export function resolveCounterText(
@@ -174,15 +285,13 @@ function ditherImageData(
   }
 }
 
-function buildInkLayerFromMono(monoCanvas: HTMLCanvasElement): HTMLCanvasElement {
+function buildInkLayerFromImageData(srcData: ImageData): HTMLCanvasElement {
+  const { width, height, data: s } = srcData;
   const out = document.createElement('canvas');
-  out.width = monoCanvas.width;
-  out.height = monoCanvas.height;
+  out.width = width;
+  out.height = height;
   const ctx = out.getContext('2d')!;
-  const srcCtx = monoCanvas.getContext('2d')!;
-  const srcData = srcCtx.getImageData(0, 0, monoCanvas.width, monoCanvas.height);
-  const dstData = ctx.createImageData(monoCanvas.width, monoCanvas.height);
-  const s = srcData.data;
+  const dstData = ctx.createImageData(width, height);
   const d = dstData.data;
   for (let i = 0; i < s.length; i += 4) {
     if (s[i] < 128) {
@@ -190,12 +299,16 @@ function buildInkLayerFromMono(monoCanvas: HTMLCanvasElement): HTMLCanvasElement
       d[i + 1] = 17;
       d[i + 2] = 17;
       d[i + 3] = 255;
-    } else {
-      d[i + 3] = 0;
     }
   }
   ctx.putImageData(dstData, 0, 0);
   return out;
+}
+
+function buildInkLayerFromMono(monoCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const srcCtx = monoCanvas.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, monoCanvas.width, monoCanvas.height);
+  return buildInkLayerFromImageData(srcData);
 }
 
 function applyInvertToCanvas(canvas: HTMLCanvasElement): void {
@@ -259,181 +372,270 @@ export async function processImageElementToCanvas(
 ): Promise<{ canvas: HTMLCanvasElement; histogram: number[] }> {
   const sourceUrl = el.src || (el.asset?.path ? `/api/${el.asset.path}` : '');
   if (!sourceUrl) throw new Error('Missing image source');
-  const img = await loadImage(sourceUrl);
-
-  const natW = img.naturalWidth || el.naturalW || 1;
-  const natH = img.naturalHeight || el.naturalH || 1;
-  const cx = el.crop ? Math.max(0, Math.min(natW - 1, Math.round(el.crop.x))) : 0;
-  const cy = el.crop ? Math.max(0, Math.min(natH - 1, Math.round(el.crop.y))) : 0;
-  const cw = el.crop ? Math.max(1, Math.min(natW - cx, Math.round(el.crop.w))) : natW;
-  const ch = el.crop ? Math.max(1, Math.min(natH - cy, Math.round(el.crop.h))) : natH;
-
-  const work = document.createElement('canvas');
-  work.width = cw;
-  work.height = ch;
-  const wCtx = work.getContext('2d')!;
-  wCtx.fillStyle = '#ffffff';
-  wCtx.fillRect(0, 0, cw, ch);
-  wCtx.drawImage(img, cx, cy, cw, ch, 0, 0, cw, ch);
-
-  if (el.mask) {
-    try {
-      const maskImg = await loadImage(el.mask);
-      const mCanvas = document.createElement('canvas');
-      mCanvas.width = cw;
-      mCanvas.height = ch;
-      const mCtx = mCanvas.getContext('2d')!;
-      mCtx.drawImage(maskImg, cx, cy, cw, ch, 0, 0, cw, ch);
-      const mData = mCtx.getImageData(0, 0, cw, ch).data;
-      const wImg = wCtx.getImageData(0, 0, cw, ch);
-      const wd = wImg.data;
-      for (let i = 0; i < mData.length; i += 4) {
-        if (mData[i + 3] > 20) {
-          const strength = mData[i + 3] / 255;
-          wd[i] = Math.round(wd[i] * (1 - strength) + 255 * strength);
-          wd[i + 1] = Math.round(wd[i + 1] * (1 - strength) + 255 * strength);
-          wd[i + 2] = Math.round(wd[i + 2] * (1 - strength) + 255 * strength);
-        }
-      }
-      wCtx.putImageData(wImg, 0, 0);
-    } catch {
-      // ignore invalid mask
-    }
-  }
-
-  const rawImgData = wCtx.getImageData(0, 0, cw, ch);
-  const histogram = new Array<number>(256).fill(0);
-  const rd = rawImgData.data;
-  for (let i = 0; i < rd.length; i += 4) {
-    const l = Math.round(Math.max(0, Math.min(255, 0.299 * rd[i] + 0.587 * rd[i + 1] + 0.114 * rd[i + 2])));
-    histogram[l]++;
-  }
-
-  const normAngle = (((el.angle || 0) % 360) + 360) % 360;
-  let rotCanvas = work;
-  if (normAngle !== 0) {
-    const rad = (normAngle * Math.PI) / 180;
-    const isRight = Math.abs(normAngle - 90) < 0.01 || Math.abs(normAngle - 270) < 0.01;
-    const isHalf = Math.abs(normAngle - 180) < 0.01;
-    let rw = cw;
-    let rh = ch;
-    if (isRight) {
-      rw = ch;
-      rh = cw;
-    } else if (!isHalf) {
-      rw = Math.ceil(Math.abs(cw * Math.cos(rad)) + Math.abs(ch * Math.sin(rad)));
-      rh = Math.ceil(Math.abs(cw * Math.sin(rad)) + Math.abs(ch * Math.cos(rad)));
-    }
-    rotCanvas = document.createElement('canvas');
-    rotCanvas.width = rw;
-    rotCanvas.height = rh;
-    const rCtx = rotCanvas.getContext('2d')!;
-    rCtx.fillStyle = '#ffffff';
-    rCtx.fillRect(0, 0, rw, rh);
-    rCtx.imageSmoothingEnabled = false;
-    rCtx.translate(rw / 2, rh / 2);
-    rCtx.rotate(rad);
-    rCtx.drawImage(work, -cw / 2, -ch / 2);
-  }
 
   const tw = Math.max(1, Math.round(targetW));
   const th = Math.max(1, Math.round(targetH));
-  const fitted = document.createElement('canvas');
-  fitted.width = tw;
-  fitted.height = th;
-  const fCtx = fitted.getContext('2d')!;
-  fCtx.fillStyle = '#ffffff';
-  fCtx.fillRect(0, 0, tw, th);
-  fCtx.imageSmoothingEnabled = true;
-  fCtx.imageSmoothingQuality = 'medium';
-
+  const normAngle = (((el.angle || 0) % 360) + 360) % 360;
   const fitMode = el.image.fit || 'contain';
-  const srcRatio = rotCanvas.width / rotCanvas.height;
-  const dstRatio = tw / th;
-  let dx = 0, dy = 0, dw = tw, dh = th;
-  if (fitMode === 'contain') {
-    if (srcRatio > dstRatio) {
-      dw = tw;
-      dh = Math.round(tw / srcRatio);
-      dy = Math.round((th - dh) / 2);
-    } else {
-      dh = th;
-      dw = Math.round(th * srcRatio);
-      dx = Math.round((tw - dw) / 2);
-    }
-  } else if (fitMode === 'cover') {
-    if (srcRatio > dstRatio) {
-      dh = th;
-      dw = Math.round(th * srcRatio);
-      dx = Math.round((tw - dw) / 2);
-    } else {
-      dw = tw;
-      dh = Math.round(tw / srcRatio);
-      dy = Math.round((th - dh) / 2);
-    }
-  }
-  fCtx.drawImage(rotCanvas, dx, dy, dw, dh);
+  const cropKey = el.crop ? `${Math.round(el.crop.x)},${Math.round(el.crop.y)},${Math.round(el.crop.w)},${Math.round(el.crop.h)}` : 'full';
+  const maskKey = el.mask ? hashStringFast(el.mask) : 'nomask';
+  const prepKey = `${sourceUrl}|${cropKey}|${maskKey}|${normAngle.toFixed(2)}|${fitMode}|${tw}x${th}`;
 
-  const fImg = fCtx.getImageData(0, 0, tw, th);
-  const fd = fImg.data;
+  let prepared = getPrepCache(prepKey);
+  if (!prepared) {
+    const img = await loadImage(sourceUrl);
+    const natW = img.naturalWidth || el.naturalW || 1;
+    const natH = img.naturalHeight || el.naturalH || 1;
+    const cx = el.crop ? Math.max(0, Math.min(natW - 1, Math.round(el.crop.x))) : 0;
+    const cy = el.crop ? Math.max(0, Math.min(natH - 1, Math.round(el.crop.y))) : 0;
+    const cw = el.crop ? Math.max(1, Math.min(natW - cx, Math.round(el.crop.w))) : natW;
+    const ch = el.crop ? Math.max(1, Math.min(natH - cy, Math.round(el.crop.h))) : natH;
+
+    // Cap working resolution to 2x target edge so huge 12MP photos don't stall masking/rotation/histogram
+    const maxWorkEdge = Math.max(tw, th, 256) * 2;
+    const workScale = Math.min(1, maxWorkEdge / Math.max(cw, ch));
+    const ww = Math.max(1, Math.round(cw * workScale));
+    const wh = Math.max(1, Math.round(ch * workScale));
+
+    const work = document.createElement('canvas');
+    work.width = ww;
+    work.height = wh;
+    const wCtx = work.getContext('2d')!;
+    wCtx.fillStyle = '#ffffff';
+    wCtx.fillRect(0, 0, ww, wh);
+    drawImageHighQuality(wCtx, img, cx, cy, cw, ch, 0, 0, ww, wh);
+
+    if (el.mask) {
+      try {
+        const maskImg = await loadImage(el.mask);
+        const maskNatW = maskImg.naturalWidth || natW;
+        const maskNatH = maskImg.naturalHeight || natH;
+        const mSx = (cx / natW) * maskNatW;
+        const mSy = (cy / natH) * maskNatH;
+        const mSw = (cw / natW) * maskNatW;
+        const mSh = (ch / natH) * maskNatH;
+        const mCanvas = document.createElement('canvas');
+        mCanvas.width = ww;
+        mCanvas.height = wh;
+        const mCtx = mCanvas.getContext('2d')!;
+        mCtx.imageSmoothingEnabled = true;
+        mCtx.drawImage(maskImg, mSx, mSy, mSw, mSh, 0, 0, ww, wh);
+        const mData = mCtx.getImageData(0, 0, ww, wh).data;
+        const wImg = wCtx.getImageData(0, 0, ww, wh);
+        const wd = wImg.data;
+        for (let i = 0; i < mData.length; i += 4) {
+          const ma = mData[i + 3];
+          if (ma > 20) {
+            const strength = ma / 255;
+            const inv = 1 - strength;
+            const white = 255 * strength;
+            wd[i] = Math.round(wd[i] * inv + white);
+            wd[i + 1] = Math.round(wd[i + 1] * inv + white);
+            wd[i + 2] = Math.round(wd[i + 2] * inv + white);
+          }
+        }
+        wCtx.putImageData(wImg, 0, 0);
+      } catch {
+        // ignore invalid mask
+      }
+    }
+
+    // Fast strided histogram (max ~65k samples — visually identical, vastly faster)
+    const rawImgData = wCtx.getImageData(0, 0, ww, wh);
+    const histogram = new Array<number>(256).fill(0);
+    const rd = rawImgData.data;
+    const totalPixels = ww * wh;
+    const stride = Math.max(1, Math.floor(totalPixels / 65536)) * 4;
+    for (let i = 0; i < rd.length; i += stride) {
+      const l = (rd[i] * 77 + rd[i + 1] * 150 + rd[i + 2] * 29) >> 8;
+      histogram[l]++;
+    }
+
+    let rotCanvas = work;
+    if (normAngle !== 0) {
+      const rad = (normAngle * Math.PI) / 180;
+      const isRight = Math.abs(normAngle - 90) < 0.01 || Math.abs(normAngle - 270) < 0.01;
+      const isHalf = Math.abs(normAngle - 180) < 0.01;
+      let rw = ww;
+      let rh = wh;
+      if (isRight) {
+        rw = wh;
+        rh = ww;
+      } else if (!isHalf) {
+        rw = Math.ceil(Math.abs(ww * Math.cos(rad)) + Math.abs(wh * Math.sin(rad)));
+        rh = Math.ceil(Math.abs(ww * Math.sin(rad)) + Math.abs(wh * Math.cos(rad)));
+      }
+      rotCanvas = document.createElement('canvas');
+      rotCanvas.width = rw;
+      rotCanvas.height = rh;
+      const rCtx = rotCanvas.getContext('2d')!;
+      rCtx.fillStyle = '#ffffff';
+      rCtx.fillRect(0, 0, rw, rh);
+      rCtx.imageSmoothingEnabled = !isRight && !isHalf;
+      rCtx.imageSmoothingQuality = 'high';
+      rCtx.translate(rw / 2, rh / 2);
+      rCtx.rotate(rad);
+      rCtx.drawImage(work, -ww / 2, -wh / 2);
+    }
+
+    const fitted = document.createElement('canvas');
+    fitted.width = tw;
+    fitted.height = th;
+    const fCtx = fitted.getContext('2d')!;
+    fCtx.fillStyle = '#ffffff';
+    fCtx.fillRect(0, 0, tw, th);
+
+    const srcRatio = rotCanvas.width / rotCanvas.height;
+    const dstRatio = tw / th;
+    let dx = 0, dy = 0, dw = tw, dh = th;
+    if (fitMode === 'contain') {
+      if (srcRatio > dstRatio) {
+        dw = tw;
+        dh = Math.round(tw / srcRatio);
+        dy = Math.round((th - dh) / 2);
+      } else {
+        dh = th;
+        dw = Math.round(th * srcRatio);
+        dx = Math.round((tw - dw) / 2);
+      }
+    } else if (fitMode === 'cover') {
+      if (srcRatio > dstRatio) {
+        dh = th;
+        dw = Math.round(th * srcRatio);
+        dx = Math.round((tw - dw) / 2);
+      } else {
+        dw = tw;
+        dh = Math.round(tw / srcRatio);
+        dy = Math.round((th - dh) / 2);
+      }
+    }
+    drawImageHighQuality(fCtx, rotCanvas, 0, 0, rotCanvas.width, rotCanvas.height, dx, dy, dw, dh);
+
+    const fImg = fCtx.getImageData(0, 0, tw, th);
+    const fd = fImg.data;
+    const n = tw * th;
+    const baseLuma = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      baseLuma[i] = (fd[p] * 77 + fd[p + 1] * 150 + fd[p + 2] * 29) >> 8;
+    }
+
+    prepared = { baseLuma, histogram, width: tw, height: th, sourceUrl };
+    setPrepCache(prepKey, prepared);
+  }
+
+  // Single-pass tone curve -> filter -> sharpen -> optional overlay -> dither -> invert
+  const n = tw * th;
   const lut = buildCurveLut(el.image.curve);
   const preset = el.image.filter || 'none';
-  const n = tw * th;
-  let luma = new Float32Array(n);
+  const baseLuma = prepared.baseLuma;
+  let luma: Float32Array<ArrayBuffer> = new Float32Array(n);
 
-  for (let i = 0; i < n; i++) {
-    const p = i * 4;
-    const rawL = Math.round(Math.max(0, Math.min(255, 0.299 * fd[p] + 0.587 * fd[p + 1] + 0.114 * fd[p + 2])));
-    let mapped = lut[rawL];
-    if (preset === 'bw') {
-      mapped = mapped < 128 ? 0 : 255;
-    } else if (preset === 'posterize') {
-      mapped = Math.round((mapped / 255) * 3) * 85;
-    }
-    luma[i] = mapped;
+  if (preset === 'bw') {
+    for (let i = 0; i < n; i++) luma[i] = lut[baseLuma[i]] < 128 ? 0 : 255;
+  } else if (preset === 'posterize') {
+    for (let i = 0; i < n; i++) luma[i] = Math.round((lut[baseLuma[i]] / 255) * 3) * 85;
+  } else {
+    for (let i = 0; i < n; i++) luma[i] = lut[baseLuma[i]];
   }
+
   if (preset === 'sharpen') {
     luma = applySharpen(luma, tw, th);
   }
-  for (let i = 0; i < n; i++) {
-    const v = Math.round(Math.max(0, Math.min(255, luma[i])));
-    const p = i * 4;
-    fd[p] = v;
-    fd[p + 1] = v;
-    fd[p + 2] = v;
-    fd[p + 3] = 255;
-  }
-  fCtx.putImageData(fImg, 0, 0);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = tw;
+  outCanvas.height = th;
+  const outCtx = outCanvas.getContext('2d')!;
 
   if (el.image.textOverlay?.enabled && el.image.textOverlay.text.trim()) {
     const ov = el.image.textOverlay;
+    const ovCanvas = document.createElement('canvas');
+    ovCanvas.width = tw;
+    ovCanvas.height = th;
+    const oCtx = ovCanvas.getContext('2d')!;
     const fontPx = Math.max(10, Math.round(ov.sizeMm * (tw / Math.max(1, el.w))));
-    fCtx.font = `700 ${fontPx}px "Plus Jakarta Sans", Helvetica, sans-serif`;
-    fCtx.textAlign = 'center';
-    fCtx.textBaseline = 'middle';
+    oCtx.font = `700 ${fontPx}px "Plus Jakarta Sans", Helvetica, sans-serif`;
+    oCtx.textAlign = 'center';
+    oCtx.textBaseline = 'middle';
     const ty = Math.round((Math.max(0, Math.min(100, ov.yPct)) / 100) * th);
     if (ov.bgBox) {
-      const m = fCtx.measureText(ov.text);
+      const m = oCtx.measureText(ov.text);
       const padX = Math.round(fontPx * 0.45);
       const padY = Math.round(fontPx * 0.25);
-      fCtx.fillStyle = ov.color === 'white' ? '#000000' : '#ffffff';
-      fCtx.fillRect(tw / 2 - m.width / 2 - padX, ty - fontPx / 2 - padY, m.width + padX * 2, fontPx + padY * 2);
+      oCtx.fillStyle = ov.color === 'white' ? '#000000' : '#ffffff';
+      oCtx.fillRect(tw / 2 - m.width / 2 - padX, ty - fontPx / 2 - padY, m.width + padX * 2, fontPx + padY * 2);
     }
-    fCtx.fillStyle = ov.color === 'white' ? '#ffffff' : '#000000';
-    fCtx.fillText(ov.text, tw / 2, ty);
+    oCtx.fillStyle = ov.color === 'white' ? '#ffffff' : '#000000';
+    oCtx.fillText(ov.text, tw / 2, ty);
+    const od = oCtx.getImageData(0, 0, tw, th).data;
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const a = od[p + 3];
+      if (a > 0) {
+        const ovL = (od[p] * 77 + od[p + 1] * 150 + od[p + 2] * 29) >> 8;
+        const alpha = a / 255;
+        luma[i] = luma[i] * (1 - alpha) + ovL * alpha;
+      }
+    }
   }
 
   const effectiveDither: DitherMode =
     el.image.dither && el.image.dither !== 'inherit' ? el.image.dither : labelDither;
-  const finalData = fCtx.getImageData(0, 0, tw, th);
-  ditherImageData(finalData, effectiveDither, density, el.image.thresholdBias || 0);
-  fCtx.putImageData(finalData, 0, 0);
+  const bias = el.image.thresholdBias || 0;
+  const outImg = outCtx.createImageData(tw, th);
+  const out = outImg.data;
+  const invert = Boolean(el.invert);
 
-  if (el.invert) {
-    applyInvertToCanvas(fitted);
+  if (effectiveDither === 'threshold') {
+    const thVal = densityToThreshold(density, bias);
+    const dark = invert ? 255 : 0;
+    const light = invert ? 0 : 255;
+    for (let i = 0; i < n; i++) {
+      const v = luma[i] < thVal ? dark : light;
+      const p = i * 4;
+      out[p] = v;
+      out[p + 1] = v;
+      out[p + 2] = v;
+      out[p + 3] = 255;
+    }
+  } else {
+    const gain = densityToFloydGain(density, bias);
+    const dark = invert ? 255 : 0;
+    const light = invert ? 0 : 255;
+    if (gain !== 0) {
+      for (let i = 0; i < n; i++) {
+        const s = luma[i] - gain;
+        luma[i] = s < 0 ? 0 : s > 255 ? 255 : s;
+      }
+    }
+    for (let y = 0; y < th; y++) {
+      const row = y * tw;
+      const hasNextRow = y + 1 < th;
+      for (let x = 0; x < tw; x++) {
+        const i = row + x;
+        const oldP = luma[i];
+        const newP = oldP < 128 ? 0 : 255;
+        const err = oldP - newP;
+        if (x + 1 < tw) luma[i + 1] += err * 0.4375; // 7/16
+        if (hasNextRow) {
+          const next = i + tw;
+          if (x > 0) luma[next - 1] += err * 0.1875; // 3/16
+          luma[next] += err * 0.3125; // 5/16
+          if (x + 1 < tw) luma[next + 1] += err * 0.0625; // 1/16
+        }
+        const v = newP === 0 ? dark : light;
+        const p = i * 4;
+        out[p] = v;
+        out[p + 1] = v;
+        out[p + 2] = v;
+        out[p + 3] = 255;
+      }
+    }
   }
 
-  return { canvas: fitted, histogram };
+  outCtx.putImageData(outImg, 0, 0);
+  return { canvas: outCanvas, histogram: prepared.histogram };
 }
 
 /**
@@ -886,11 +1088,13 @@ export async function renderScene(
     copyIndex?: number;
     serialNumber?: string | null;
     selectedImageId?: string | null;
+    isDraft?: boolean;
   } = {}
 ): Promise<RenderResult> {
   const scaleFactor = options.scaleFactor ?? 0.5;
   const copyIndex = options.copyIndex ?? 0;
   const serialNumber = options.serialNumber ?? null;
+  const isDraft = Boolean(options.isDraft);
   const effScale = DOTS_PER_MM * scaleFactor;
   const warnings: Record<string, string[]> = {};
 
@@ -999,7 +1203,47 @@ export async function renderScene(
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(bc, 0, 0, ew, eh);
       } else if (el.type === 'markdown') {
-        const mdCanvas = renderMarkdownElementToCanvas(el as MarkdownElement, ew, eh, effScale);
+        const mdEl = el as MarkdownElement;
+        const dyn = mdEl.styles?.container?.dynamic;
+        const shouldReflow = Boolean(
+          dyn && dyn.mode !== 'off' && (dyn.timing === 'live' || !isDraft)
+        );
+        let obstacles: ObstacleRectPx[] = [];
+        if (shouldReflow && dyn) {
+          const pxFactor = Math.max(0.18, effScale / 5.2);
+          const pad = Math.max(0, (dyn.clearancePx ?? 8) * pxFactor * 0.4);
+          for (const sib of scene.elements) {
+            if (sib.id === mdEl.id || sib.visible === false) continue;
+            const sx = (sib.x || 0) * effScale;
+            const sy = (sib.y || 0) * effScale;
+            const sw = Math.max(1, (sib.w ?? 20) * effScale);
+            const sh = Math.max(
+              1,
+              ((sib.type === 'text' || sib.type === 'counter' ? (sib.h || sib.size || 6) : (sib.h ?? 6)) * effScale)
+            );
+            const sAngle = ((sib.angle || 0) * Math.PI) / 180;
+            let ox = sx;
+            let oy = sy;
+            let ow = sw;
+            let oh = sh;
+            if (Math.abs(sAngle) > 0.001) {
+              const cos = Math.abs(Math.cos(sAngle));
+              const sin = Math.abs(Math.sin(sAngle));
+              ow = sw * cos + sh * sin;
+              oh = sw * sin + sh * cos;
+              ox = sx + sw / 2 - ow / 2;
+              oy = sy + sh / 2 - oh / 2;
+            }
+            const lx = ox - ex - pad;
+            const ly = oy - ey - pad;
+            const lw = ow + pad * 2;
+            const lh = oh + pad * 2;
+            if (lx < ew && lx + lw > 0 && ly < eh && ly + lh > 0) {
+              obstacles.push({ x: lx, y: ly, w: lw, h: lh });
+            }
+          }
+        }
+        const mdCanvas = renderMarkdownElementToCanvas(mdEl, ew, eh, effScale, obstacles);
         ctx.drawImage(mdCanvas, 0, 0, ew, eh);
       } else if (el.type === 'svg') {
         try {
@@ -1019,7 +1263,7 @@ export async function renderScene(
     ditherImageData(fullImg, 'threshold', scene.density, 0);
     ctx.putImageData(fullImg, 0, 0);
 
-    return { canvas, histogram };
+    return { canvas, fullImg, histogram };
   };
 
   if (scene.nup?.enabled) {
@@ -1074,10 +1318,10 @@ export async function renderScene(
     };
   }
 
-  const { canvas, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
+  const { canvas, fullImg, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
   return {
     canvas,
-    inkCanvas: buildInkLayerFromMono(canvas),
+    inkCanvas: buildInkLayerFromImageData(fullImg),
     widthDots: Math.round(scene.label.w * DOTS_PER_MM),
     heightDots: Math.round(scene.label.h * DOTS_PER_MM),
     isContactSheet: false,

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { RotateCcw, Save, Trash2, Layers } from 'lucide-react';
 import type {
   BlockStyleOverride,
-  BorderStyleKind,
   ContainerStyleRule,
   ElementStyleRule,
   MarkdownPreset,
@@ -10,7 +9,18 @@ import type {
   StyleTargetKey,
   TextAlignKind,
 } from './types';
-import { MD_FONT_OPTIONS, TARGET_LABELS } from './themes';
+import {
+  MD_FONT_OPTIONS,
+  resetRuleDecoration,
+  resolveElementDecoration,
+  syncLegacyFromDecoration,
+  TARGET_LABELS,
+} from './themes';
+import { DecorationControls } from './DecorationControls';
+import {
+  DynamicLayoutControls,
+  ThermalBorderControls,
+} from './ThermalBorderControls';
 
 interface MarkdownStylePanelProps {
   styleConfig: MarkdownStyleConfig;
@@ -243,6 +253,24 @@ export const MarkdownStylePanel: React.FC<MarkdownStylePanelProps> = ({
             onChange={(paddingY) => onUpdateContainer({ paddingY })}
           />
           <SliderRow
+            label="Outer margin X"
+            value={styleConfig.container.marginX ?? 0}
+            min={0}
+            max={48}
+            step={2}
+            unit="px"
+            onChange={(marginX) => onUpdateContainer({ marginX })}
+          />
+          <SliderRow
+            label="Outer margin Y"
+            value={styleConfig.container.marginY ?? 0}
+            min={0}
+            max={48}
+            step={2}
+            unit="px"
+            onChange={(marginY) => onUpdateContainer({ marginY })}
+          />
+          <SliderRow
             label="Paragraph gap"
             value={styleConfig.container.paragraphGap}
             min={0}
@@ -252,52 +280,49 @@ export const MarkdownStylePanel: React.FC<MarkdownStylePanelProps> = ({
             onChange={(paragraphGap) => onUpdateContainer({ paragraphGap })}
           />
 
+          <div className="space-y-1">
+            <span className="text-[11px] text-[#98a0ae]">Text alignment</span>
+            <div className="grid grid-cols-4 gap-1">
+              {(['left', 'center', 'right', 'justify'] as TextAlignKind[]).map((al) => (
+                <button
+                  key={al}
+                  type="button"
+                  onClick={() => onUpdateContainer({ textAlign: al })}
+                  className={`py-1 rounded text-[11px] capitalize border transition-colors ${
+                    (styleConfig.container.textAlign || 'left') === al
+                      ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
+                      : 'bg-[#1e2026] border-[#2f333d] text-[#98a0ae] hover:text-white'
+                  }`}
+                >
+                  {al}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <ColorRow
             label="Background color"
             value={styleConfig.container.backgroundColor}
             onChange={(backgroundColor) => onUpdateContainer({ backgroundColor })}
           />
 
-          <div className="grid grid-cols-2 gap-2">
-            <label className="space-y-1">
-              <span className="text-[10px] text-[#98a0ae]">Border style</span>
-              <select
-                value={styleConfig.container.borderStyle}
-                onChange={(e) => onUpdateContainer({ borderStyle: e.target.value as BorderStyleKind })}
-                className="studio-input"
-              >
-                <option value="none">None</option>
-                <option value="solid">Solid</option>
-                <option value="dashed">Dashed</option>
-                <option value="dotted">Dotted</option>
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-[10px] text-[#98a0ae]">Border width</span>
-              <input
-                type="number"
-                min={0}
-                max={8}
-                value={styleConfig.container.borderWidth}
-                onChange={(e) => onUpdateContainer({ borderWidth: Math.max(0, Number(e.target.value) || 0) })}
-                className="studio-input font-mono tabular-nums"
-              />
-            </label>
+          <div className="pt-2 border-t border-[#292c34]">
+            <ThermalBorderControls
+              style={styleConfig.container.borderStyle}
+              width={styleConfig.container.borderWidth}
+              color={styleConfig.container.borderColor}
+              sides={styleConfig.container.borderSides}
+              radius={styleConfig.container.borderRadius}
+              onChange={(patch) => onUpdateContainer(patch)}
+            />
           </div>
-          <ColorRow
-            label="Border color"
-            value={styleConfig.container.borderColor}
-            onChange={(borderColor) => onUpdateContainer({ borderColor })}
-          />
-          <SliderRow
-            label="Corner radius"
-            value={styleConfig.container.borderRadius}
-            min={0}
-            max={28}
-            step={1}
-            unit="px"
-            onChange={(borderRadius) => onUpdateContainer({ borderRadius })}
-          />
+
+          <div className="pt-2 border-t border-[#292c34]">
+            <DynamicLayoutControls
+              value={styleConfig.container.dynamic}
+              onChange={(dynamic) => onUpdateContainer({ dynamic })}
+            />
+          </div>
         </div>
       )}
 
@@ -381,136 +406,39 @@ export const MarkdownStylePanel: React.FC<MarkdownStylePanelProps> = ({
             </div>
           </div>
 
-          {/* Spacing */}
-          <div className="space-y-2.5 pt-3 border-t border-[#292c34]">
-            <div className="text-[11px] font-medium text-[#eceef2]">Spacing</div>
-            <SliderRow
-              label="Top margin"
-              value={activeElementRule.marginTop}
-              min={0}
-              max={56}
-              step={2}
-              unit="px"
-              onChange={(marginTop) => updateActive({ marginTop })}
-            />
-            <SliderRow
-              label="Bottom margin"
-              value={activeElementRule.marginBottom}
-              min={0}
-              max={56}
-              step={2}
-              unit="px"
-              onChange={(marginBottom) => updateActive({ marginBottom })}
-            />
-            <SliderRow
-              label="Padding X"
-              value={activeElementRule.paddingX}
-              min={0}
-              max={40}
-              step={2}
-              unit="px"
-              onChange={(paddingX) => updateActive({ paddingX })}
-            />
-            <SliderRow
-              label="Padding Y"
-              value={activeElementRule.paddingY}
-              min={0}
-              max={32}
-              step={2}
-              unit="px"
-              onChange={(paddingY) => updateActive({ paddingY })}
-            />
-          </div>
-
-          {/* Visuals & Accent Bar */}
-          <div className="space-y-2.5 pt-3 border-t border-[#292c34]">
-            <div className="text-[11px] font-medium text-[#eceef2]">Visuals</div>
-            <ColorRow
-              label="Background"
-              value={activeElementRule.backgroundColor}
-              allowTransparent
-              onChange={(backgroundColor) => updateActive({ backgroundColor })}
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="text-[10px] text-[#98a0ae]">Border style</span>
-                <select
-                  value={activeElementRule.borderStyle}
-                  onChange={(e) => updateActive({ borderStyle: e.target.value as BorderStyleKind })}
-                  className="studio-input"
-                >
-                  <option value="none">None</option>
-                  <option value="solid">Solid</option>
-                  <option value="dashed">Dashed</option>
-                  <option value="dotted">Dotted</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-[10px] text-[#98a0ae]">Width (px)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={8}
-                  value={activeElementRule.borderWidth}
-                  onChange={(e) => updateActive({ borderWidth: Math.max(0, Number(e.target.value) || 0) })}
-                  className="studio-input font-mono tabular-nums"
-                />
-              </label>
+          {/* Unified Box & Rule Decoration Controls */}
+          {selectedTarget !== 'container' && (
+            <div className="space-y-2.5 pt-3 border-t border-[#292c34]">
+              <DecorationControls
+                value={resolveElementDecoration(activeElementRule, selectedTarget)}
+                elementLabel={TARGET_LABELS.find((t) => t.key === selectedTarget)?.label ?? selectedTarget.toUpperCase()}
+                onChange={(nextDeco) => {
+                  const synced = syncLegacyFromDecoration(activeElementRule, nextDeco);
+                  updateActive({
+                    color: synced.color,
+                    backgroundColor: synced.backgroundColor,
+                    paddingX: synced.paddingX,
+                    paddingY: synced.paddingY,
+                    marginTop: synced.marginTop,
+                    marginBottom: synced.marginBottom,
+                    borderStyle: synced.borderStyle,
+                    borderWidth: synced.borderWidth,
+                    borderColor: synced.borderColor,
+                    borderSides: synced.borderSides,
+                    borderRadius: synced.borderRadius,
+                    accentPosition: synced.accentPosition,
+                    accentWidth: synced.accentWidth,
+                    accentColor: synced.accentColor,
+                    decoration: nextDeco,
+                  });
+                }}
+                onReset={() => {
+                  const cleaned = resetRuleDecoration(activeElementRule);
+                  updateActive(cleaned);
+                }}
+              />
             </div>
-            <ColorRow
-              label="Border color"
-              value={activeElementRule.borderColor}
-              onChange={(borderColor) => updateActive({ borderColor })}
-            />
-            <SliderRow
-              label="Border radius"
-              value={activeElementRule.borderRadius}
-              min={0}
-              max={20}
-              step={1}
-              unit="px"
-              onChange={(borderRadius) => updateActive({ borderRadius })}
-            />
-
-            {/* Accent Bar */}
-            <div className="pt-2 space-y-2">
-              <div className="text-[10px] text-[#98a0ae]">Accent bar</div>
-              <div className="grid grid-cols-3 gap-1">
-                {(['none', 'left', 'bottom'] as const).map((pos) => (
-                  <button
-                    key={pos}
-                    type="button"
-                    onClick={() => updateActive({ accentPosition: pos, accentWidth: pos === 'none' ? 0 : Math.max(2, activeElementRule.accentWidth) })}
-                    className={`py-1 rounded text-[11px] capitalize border ${
-                      activeElementRule.accentPosition === pos
-                        ? 'bg-[#e85d2a] border-[#e85d2a] text-white'
-                        : 'bg-[#1e2026] border-[#2f333d] text-[#98a0ae]'
-                    }`}
-                  >
-                    {pos}
-                  </button>
-                ))}
-              </div>
-              {activeElementRule.accentPosition !== 'none' && (
-                <>
-                  <SliderRow
-                    label="Accent width"
-                    value={activeElementRule.accentWidth}
-                    min={1}
-                    max={10}
-                    step={1}
-                    unit="px"
-                    onChange={(accentWidth) => updateActive({ accentWidth })}
-                  />
-                  <ColorRow
-                    label="Accent color"
-                    value={activeElementRule.accentColor}
-                    onChange={(accentColor) => updateActive({ accentColor })}
-                  />
-                </>
-              )}
-            </div>
-          </div>
+          )}
         </div>
       )}
     </div>

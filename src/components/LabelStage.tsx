@@ -194,18 +194,27 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   const displayWPx = Math.round(displayWmm * pxPerMm);
   const displayHPx = Math.round(displayHmm * pxPerMm);
 
-  // Paint authoritative 1-bit #ink layer from thermalEngine output
+  // Paint authoritative 1-bit #ink layer at full native resolution from thermalEngine output
   useEffect(() => {
     const dest = inkDisplayRef.current;
     if (!dest) return;
-    dest.width = displayWPx;
-    dest.height = displayHPx;
-    const ctx = dest.getContext('2d')!;
-    ctx.clearRect(0, 0, displayWPx, displayHPx);
-    if (inkCanvas) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(inkCanvas, 0, 0, displayWPx, displayHPx);
+    if (!inkCanvas) {
+      dest.width = Math.max(1, displayWPx);
+      dest.height = Math.max(1, displayHPx);
+      const ctx = dest.getContext('2d')!;
+      ctx.clearRect(0, 0, dest.width, dest.height);
+      return;
     }
+    const targetW = Math.max(1, inkCanvas.width);
+    const targetH = Math.max(1, inkCanvas.height);
+    if (dest.width !== targetW || dest.height !== targetH) {
+      dest.width = targetW;
+      dest.height = targetH;
+    }
+    const ctx = dest.getContext('2d')!;
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(inkCanvas, 0, 0);
   }, [inkCanvas, displayWPx, displayHPx]);
 
   // Dismiss context menu on outside click
@@ -903,8 +912,12 @@ export const LabelStage: React.FC<LabelStageProps> = ({
           {/* Authoritative 1-bit thermal ink layer (FR-16 single render path) */}
           <canvas
             ref={inkDisplayRef}
-            className="absolute inset-0 w-full h-full pointer-events-none z-[12] ink-crisp"
-            style={{ width: '100%', height: '100%' }}
+            className="absolute inset-0 w-full h-full pointer-events-none z-[12]"
+            style={{
+              width: '100%',
+              height: '100%',
+              imageRendering: zoom >= 2.2 ? 'pixelated' : 'auto',
+            }}
           />
 
           {/* Non-persisted Divide cut-grid overlay on image (FR-17) */}
@@ -1358,40 +1371,58 @@ const EraserOverlay: React.FC<EraserOverlayProps> = ({
 }) => {
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
+  const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const natW = el.naturalW || 640;
   const natH = el.naturalH || 480;
+  // Cap working mask resolution so painting and PNG serialization stay instantaneous on huge photos
+  const maskScale = Math.min(1, 1024 / Math.max(natW, natH));
+  const maskW = Math.max(64, Math.round(natW * maskScale));
+  const maskH = Math.max(64, Math.round(natH * maskScale));
 
   useEffect(() => {
     const c = maskCanvasRef.current;
     if (!c) return;
-    c.width = natW;
-    c.height = natH;
+    c.width = maskW;
+    c.height = maskH;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, natW, natH);
+    ctx.clearRect(0, 0, maskW, maskH);
     if (el.mask) {
       const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, natW, natH);
+      img.onload = () => ctx.drawImage(img, 0, 0, maskW, maskH);
       img.src = el.mask;
     }
-  }, [el.id, el.mask, natW, natH]);
+  }, [el.id, el.mask, maskW, maskH]);
 
-  const paintAt = useCallback(
-    (clientX: number, clientY: number) => {
+  const paintTo = useCallback(
+    (clientX: number, clientY: number, isStart: boolean) => {
       const c = maskCanvasRef.current;
       if (!c) return;
       const rect = c.getBoundingClientRect();
-      const x = ((clientX - rect.left) / rect.width) * natW;
-      const y = ((clientY - rect.top) / rect.height) * natH;
+      const x = ((clientX - rect.left) / rect.width) * maskW;
+      const y = ((clientY - rect.top) / rect.height) * maskH;
+      const radius = Math.max(3, brushSize * (maskW / 240));
       const ctx = c.getContext('2d')!;
       ctx.save();
       ctx.globalCompositeOperation = restore ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = 'rgba(232,93,42,0.85)';
       ctx.fillStyle = 'rgba(232,93,42,0.85)';
-      ctx.beginPath();
-      ctx.arc(x, y, Math.max(4, brushSize * (natW / 240)), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.lineWidth = radius * 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (isStart || !lastPtRef.current) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
       ctx.restore();
+      lastPtRef.current = { x, y };
     },
-    [brushSize, natW, restore]
+    [brushSize, maskW, maskH, restore]
   );
 
   const commit = () => {
@@ -1415,21 +1446,24 @@ const EraserOverlay: React.FC<EraserOverlayProps> = ({
         className="w-full h-full border-2 border-[#e85d2a] cursor-crosshair touch-none opacity-65"
         onPointerDown={(e) => {
           drawingRef.current = true;
+          lastPtRef.current = null;
           e.currentTarget.setPointerCapture(e.pointerId);
-          paintAt(e.clientX, e.clientY);
+          paintTo(e.clientX, e.clientY, true);
         }}
         onPointerMove={(e) => {
-          if (drawingRef.current) paintAt(e.clientX, e.clientY);
+          if (drawingRef.current) paintTo(e.clientX, e.clientY, false);
         }}
         onPointerUp={() => {
           if (drawingRef.current) {
             drawingRef.current = false;
+            lastPtRef.current = null;
             commit();
           }
         }}
         onPointerCancel={() => {
           if (drawingRef.current) {
             drawingRef.current = false;
+            lastPtRef.current = null;
             commit();
           }
         }}

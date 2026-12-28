@@ -155,7 +155,7 @@ export default function App() {
   const [bottomHeight, setBottomHeight] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem(STORAGE_KEYS.bottomPanelHeight));
-      return Number.isFinite(n) && n >= 150 && n <= 560 ? n : 300;
+      return Number.isFinite(n) && n >= 150 && n <= 850 ? n : 300;
     } catch {
       return 300;
     }
@@ -240,6 +240,8 @@ export default function App() {
   const [missingAssets, setMissingAssets] = useState<MissingAssetFlag[]>([]);
   const previewSeqRef = useRef(0);
   const previewTimerRef = useRef<number | null>(null);
+  const previewDraftTimerRef = useRef<number | null>(null);
+  const previewDraftLastRunRef = useRef(0);
   const previewAbortRef = useRef<AbortController | null>(null);
   const serverSaveTimerRef = useRef<number | null>(null);
   const serverHydratedRef = useRef(false);
@@ -600,10 +602,39 @@ export default function App() {
     [activeHistoryId]
   );
 
-  // FR-16 Shared debounced 1-bit thermal preview pipeline with AbortController + previewSeq
+  // FR-16 Two-tier progressive 1-bit preview pipeline:
+  // 1) Fast throttled 0.5x draft for live responsiveness while dragging curves/sliders
+  // 2) Full native 1.0x (up to 1648-dot) settled render + telemetry/thumbnail/server validation
   useEffect(() => {
     if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
-    const delay = cropMode || eraserMode ? 120 : 65;
+    if (previewDraftTimerRef.current) window.clearTimeout(previewDraftTimerRef.current);
+
+    const DRAFT_THROTTLE_MS = 32;
+    const settleDelay = cropMode || eraserMode ? 200 : 140;
+    const elapsed = performance.now() - previewDraftLastRunRef.current;
+    const draftDelay = elapsed >= DRAFT_THROTTLE_MS ? 0 : DRAFT_THROTTLE_MS - elapsed;
+
+    // Tier 1: Fast responsive 0.5x live draft (no network/GSv0/thumbnail overhead)
+    previewDraftTimerRef.current = window.setTimeout(async () => {
+      previewDraftLastRunRef.current = performance.now();
+      const seq = ++previewSeqRef.current;
+      try {
+        const draftRes = await renderScene(scene, {
+          scaleFactor: 0.5,
+          copyIndex: 0,
+          serialNumber: printer.serial,
+          selectedImageId: selectedId,
+          isDraft: true,
+        });
+        if (seq !== previewSeqRef.current) return;
+        setInkCanvas(draftRes.inkCanvas);
+        if (draftRes.histogram) setSelectedHistogram(draftRes.histogram);
+      } catch {
+        // Settled pass will log any persistent error
+      }
+    }, draftDelay);
+
+    // Tier 2: Full native 1.0x printer-resolution settled render
     previewTimerRef.current = window.setTimeout(async () => {
       previewAbortRef.current?.abort();
       const controller = new AbortController();
@@ -636,7 +667,7 @@ export default function App() {
       const t0 = performance.now();
       try {
         const res = await renderScene(scene, {
-          scaleFactor: 0.5,
+          scaleFactor: 1.0,
           copyIndex: 0,
           serialNumber: printer.serial,
           selectedImageId: selectedId,
@@ -651,7 +682,7 @@ export default function App() {
         const gsEst = encodeGsV0(res.canvas);
         setPacketTelemetry({
           ts: Date.now(),
-          label: `${scene.label.w}×${scene.label.h} mm (preview 0.5×)`,
+          label: `${scene.label.w}×${scene.label.h} mm (native 1.0×)`,
           widthDots: res.widthDots,
           heightDots: res.heightDots,
           wBytes,
@@ -684,10 +715,11 @@ export default function App() {
       } catch (err) {
         appendLog('error', 'preview', 'Preview render failed', err instanceof Error ? err.message : String(err));
       }
-    }, delay);
+    }, settleDelay);
 
     return () => {
       if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+      if (previewDraftTimerRef.current) window.clearTimeout(previewDraftTimerRef.current);
     };
   }, [scene, selectedId, printer.serial, cropMode, eraserMode, activeHistoryId, appendLog]);
 
@@ -1574,6 +1606,10 @@ export default function App() {
     if (previewTimerRef.current) {
       window.clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
+    }
+    if (previewDraftTimerRef.current) {
+      window.clearTimeout(previewDraftTimerRef.current);
+      previewDraftTimerRef.current = null;
     }
     previewAbortRef.current?.abort();
     if (reviewOpen) setReviewOpen(false);

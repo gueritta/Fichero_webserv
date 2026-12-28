@@ -1,10 +1,251 @@
 import type React from 'react';
-import type {
-  ElementStyleRule,
-  MarkdownPreset,
-  MarkdownStyleConfig,
-  StyleTargetKey,
+import {
+  createDefaultElementDecoration,
+  DEFAULT_BORDER_SIDES,
+  DEFAULT_DYNAMIC_LAYOUT,
+  THERMAL_GREY_SWATCHES,
+  type BorderSides,
+  type BorderStyleKind,
+  type ElementDecoration,
+  type ElementStyleRule,
+  type LinePatternStyle,
+  type MarkdownPreset,
+  type MarkdownStyleConfig,
+  type StyleTargetKey,
 } from './types';
+
+export function hexToLuma(hex: string): number {
+  const c = (hex || '').trim().toLowerCase();
+  if (c === '#000' || c === '#000000' || c === 'black') return 0;
+  if (c === '#fff' || c === '#ffffff' || c === 'white') return 255;
+  const m = c.match(/^#([0-9a-f]{6})$/i);
+  if (!m) return 0;
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+/** Snap any CSS color to the nearest discrete thermal-safe grey swatch. */
+export function snapToThermalGrey(color: string): string {
+  const target = hexToLuma(color);
+  let best: string = THERMAL_GREY_SWATCHES[0].hex;
+  let bestDiff = Infinity;
+  for (const sw of THERMAL_GREY_SWATCHES) {
+    const diff = Math.abs(hexToLuma(sw.hex) - target);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = sw.hex;
+    }
+  }
+  return best;
+}
+
+export function resolveBorderSides(sides?: BorderSides): BorderSides {
+  return sides ? { ...sides } : { ...DEFAULT_BORDER_SIDES };
+}
+
+export function hexToGrey(color: string): number {
+  const c = (color || '').trim().toLowerCase();
+  if (!c || c === 'transparent' || c === 'none') return 0;
+  return Math.round(Math.max(0, Math.min(100, (1 - hexToLuma(c) / 255) * 100)));
+}
+
+export function greyToHex(grey: number): string {
+  const g = Math.max(0, Math.min(100, grey));
+  const v = Math.round((1 - g / 100) * 255);
+  const h = v.toString(16).padStart(2, '0');
+  return `#${h}${h}${h}`;
+}
+
+function legacyLineStyle(style: BorderStyleKind): LinePatternStyle {
+  if (style === 'none') return 'solid';
+  return style;
+}
+
+function toLegacyBorderStyle(style: LinePatternStyle, enabled: boolean): BorderStyleKind {
+  if (!enabled) return 'none';
+  if (style === 'solid' || style === 'dashed' || style === 'dotted' || style === 'double') return style;
+  if (style === 'dash-dot' || style === 'scissors') return 'dashed';
+  return 'solid';
+}
+
+/**
+ * Resolves a complete, normalized ElementDecoration from an ElementStyleRule.
+ * If rule.decoration exists, missing nested fields are filled safely.
+ * Otherwise derives an equivalent decoration from legacy border/accent/fill fields.
+ */
+export function resolveElementDecoration(rule: ElementStyleRule, role?: Exclude<StyleTargetKey, 'container'>): ElementDecoration {
+  if (rule.decoration) {
+    const d = rule.decoration;
+    return createDefaultElementDecoration({
+      invert: Boolean(d.invert),
+      background: {
+        enabled: Boolean(d.background?.enabled),
+        grey: typeof d.background?.grey === 'number' ? d.background.grey : 15,
+        pattern: d.background?.pattern || 'dither-ordered',
+      },
+      paddingMm: {
+        top: typeof d.paddingMm?.top === 'number' ? d.paddingMm.top : 0.5,
+        right: typeof d.paddingMm?.right === 'number' ? d.paddingMm.right : 0.5,
+        bottom: typeof d.paddingMm?.bottom === 'number' ? d.paddingMm.bottom : 0.5,
+        left: typeof d.paddingMm?.left === 'number' ? d.paddingMm.left : 0.5,
+      },
+      marginMm: {
+        top: typeof d.marginMm?.top === 'number' ? d.marginMm.top : 0.5,
+        bottom: typeof d.marginMm?.bottom === 'number' ? d.marginMm.bottom : 0.5,
+      },
+      border: {
+        ...d.border,
+        widthDots: Math.max(1, Math.min(12, Math.round(d.border?.widthDots ?? 2))),
+        dash: Array.isArray(d.border?.dash) && d.border.dash.length === 2 ? [Math.max(1, d.border.dash[0]), Math.max(1, d.border.dash[1])] : [4, 2],
+        grey: typeof d.border?.grey === 'number' ? d.border.grey : 100,
+        cornerStyle: d.border?.cornerStyle || ((d.border?.radiusDots ?? 0) > 0 ? 'rounded' : 'square'),
+        radiusDots: Math.max(0, Math.round(d.border?.radiusDots ?? 0)),
+        sides: resolveBorderSides(d.border?.sides),
+      },
+      barLeft: { ...d.barLeft },
+      barRight: { ...d.barRight },
+      barBefore: { ...d.barBefore },
+      barAfter: { ...d.barAfter },
+    });
+  }
+
+  // Derive cleanly from legacy ElementStyleRule properties
+  const pxToMm = (px: number) => Math.round(Math.max(0, (px || 0) * 0.14) * 2) / 2;
+  const bgLuma = rule.backgroundColor && rule.backgroundColor !== 'transparent' ? hexToLuma(rule.backgroundColor) : 255;
+  const isInvert = rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && bgLuma < 85;
+  const hasShade = rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && !isInvert && bgLuma < 248;
+  const hasBorder = rule.borderStyle !== 'none' && (rule.borderWidth || 0) > 0 && role !== 'hr';
+  const isHr = role === 'hr';
+
+  return createDefaultElementDecoration({
+    invert: isInvert,
+    background: {
+      enabled: hasShade,
+      grey: hasShade ? Math.max(10, Math.min(75, hexToGrey(rule.backgroundColor))) : 15,
+      pattern: 'dither-ordered',
+    },
+    paddingMm: {
+      top: pxToMm(rule.paddingY),
+      right: pxToMm(rule.paddingX),
+      bottom: pxToMm(rule.paddingY),
+      left: pxToMm(rule.paddingX),
+    },
+    marginMm: {
+      top: pxToMm(rule.marginTop),
+      bottom: pxToMm(rule.marginBottom),
+    },
+    border: {
+      enabled: hasBorder,
+      widthDots: Math.max(1, Math.min(12, Math.round(rule.borderWidth || 1))),
+      style: legacyLineStyle(rule.borderStyle),
+      dash: [4, 2],
+      grey: hasBorder ? Math.max(15, hexToGrey(rule.borderColor || '#000000')) : 100,
+      offsetDots: 0,
+      cap: 'flat',
+      cornerStyle: (rule.borderRadius || 0) > 0 ? 'rounded' : 'square',
+      radiusDots: Math.max(0, Math.round((rule.borderRadius || 0) * 0.8)),
+      sides: resolveBorderSides(rule.borderSides),
+    },
+    barLeft: {
+      enabled: rule.accentPosition === 'left' && (rule.accentWidth || 0) > 0,
+      widthDots: Math.max(1, Math.min(12, Math.round(rule.accentWidth || 3))),
+      style: 'solid',
+      dash: [4, 2],
+      grey: rule.accentPosition === 'left' ? Math.max(25, hexToGrey(rule.accentColor || '#000000')) : 100,
+      offsetDots: 4,
+      cap: 'flat',
+    },
+    barRight: {
+      enabled: false,
+      widthDots: 3,
+      style: 'solid',
+      dash: [4, 2],
+      grey: 100,
+      offsetDots: 4,
+      cap: 'flat',
+    },
+    barBefore: {
+      enabled: false,
+      widthDots: 1,
+      style: 'solid',
+      dash: [4, 2],
+      grey: 100,
+      offsetDots: 2,
+      cap: 'flat',
+      span: 'full',
+      spanPercent: 100,
+      spanAlign: 'left',
+    },
+    barAfter: {
+      enabled: isHr || (rule.accentPosition === 'bottom' && (rule.accentWidth || 0) > 0),
+      widthDots: Math.max(1, Math.min(12, Math.round((isHr ? rule.borderWidth : rule.accentWidth) || 2))),
+      style: isHr ? legacyLineStyle(rule.borderStyle) : 'solid',
+      dash: [4, 2],
+      grey: Math.max(20, hexToGrey((isHr ? rule.borderColor : rule.accentColor) || '#000000')),
+      offsetDots: 2,
+      cap: 'flat',
+      span: 'full',
+      spanPercent: 100,
+      spanAlign: 'left',
+    },
+  });
+}
+
+/** Keep legacy CSS fields mirrored when updating decoration so HTML preview/export stays synced. */
+export function syncLegacyFromDecoration(
+  rule: ElementStyleRule,
+  deco: ElementDecoration
+): ElementStyleRule {
+  const mmToPx = (mm: number) => Math.round(Math.max(0, mm) / 0.14);
+  const bgHex = deco.invert
+    ? '#000000'
+    : deco.background.enabled
+      ? greyToHex(deco.background.grey)
+      : 'transparent';
+  const textHex = deco.invert ? '#ffffff' : '#000000';
+  const accentPos: ElementStyleRule['accentPosition'] = deco.barLeft.enabled
+    ? 'left'
+    : deco.barAfter.enabled
+      ? 'bottom'
+      : 'none';
+  const activeAccent = deco.barLeft.enabled ? deco.barLeft : deco.barAfter;
+
+  return {
+    ...rule,
+    color: textHex,
+    backgroundColor: bgHex,
+    paddingX: mmToPx((deco.paddingMm.left + deco.paddingMm.right) / 2),
+    paddingY: mmToPx((deco.paddingMm.top + deco.paddingMm.bottom) / 2),
+    marginTop: mmToPx(deco.marginMm.top),
+    marginBottom: mmToPx(deco.marginMm.bottom),
+    borderStyle: toLegacyBorderStyle(deco.border.style, deco.border.enabled),
+    borderWidth: deco.border.enabled ? deco.border.widthDots : 0,
+    borderColor: greyToHex(deco.border.grey),
+    borderSides: deco.border.sides ? { ...deco.border.sides } : { ...DEFAULT_BORDER_SIDES },
+    borderRadius: deco.border.cornerStyle === 'square' ? 0 : deco.border.radiusDots,
+    accentPosition: accentPos,
+    accentWidth: accentPos !== 'none' ? activeAccent.widthDots : 0,
+    accentColor: accentPos !== 'none' ? greyToHex(activeAccent.grey) : '#000000',
+    decoration: deco,
+  };
+}
+
+/** Reset only the decoration block on one rule while preserving typography. */
+export function resetRuleDecoration(rule: ElementStyleRule): ElementStyleRule {
+  const clean = createDefaultElementDecoration();
+  return syncLegacyFromDecoration(rule, clean);
+}
+
+/** Reset decorations across every sub-element in a MarkdownStyleConfig. */
+export function resetAllDecorations(config: MarkdownStyleConfig): MarkdownStyleConfig {
+  const next = cloneStyleConfig(config);
+  for (const key of Object.keys(next.elements) as Array<Exclude<StyleTargetKey, 'container'>>) {
+    next.elements[key] = resetRuleDecoration(next.elements[key]);
+  }
+  return next;
+}
 
 function rule(overrides: Partial<ElementStyleRule>): ElementStyleRule {
   return {
@@ -342,6 +583,95 @@ export const BUILTIN_PRESETS: MarkdownPreset[] = [
       },
     },
   },
+  {
+    id: 'solid-frame',
+    name: 'Solid Frame',
+    description: 'Pure 1-bit crisp black frame built for thermal stock.',
+    config: {
+      themeId: 'solid-frame',
+      container: {
+        maxWidth: 460,
+        paddingX: 20,
+        paddingY: 18,
+        marginX: 6,
+        marginY: 6,
+        paragraphGap: 10,
+        textAlign: 'left',
+        backgroundColor: '#ffffff',
+        borderWidth: 3,
+        borderStyle: 'solid',
+        borderColor: '#000000',
+        borderSides: { top: true, right: true, bottom: true, left: true },
+        borderRadius: 0,
+        baseFontFamily: 'Plus Jakarta Sans',
+        dynamic: { ...DEFAULT_DYNAMIC_LAYOUT },
+      },
+      elements: {
+        h1: rule({
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: 22,
+          fontWeight: 800,
+          lineHeight: 1.15,
+          color: '#000000',
+          marginBottom: 8,
+          paddingY: 4,
+          accentWidth: 2,
+          accentPosition: 'bottom',
+          accentColor: '#000000',
+        }),
+        h2: rule({ fontFamily: 'Plus Jakarta Sans', fontSize: 16, fontWeight: 700, color: '#000000', marginTop: 12, marginBottom: 6 }),
+        h3: rule({ fontFamily: 'Plus Jakarta Sans', fontSize: 14, fontWeight: 700, color: '#000000', marginTop: 10, marginBottom: 4 }),
+        h4: rule({ fontFamily: 'IBM Plex Mono', fontSize: 12, fontWeight: 700, color: '#000000', marginTop: 8, marginBottom: 4 }),
+        h5: rule({ fontFamily: 'IBM Plex Mono', fontSize: 11, fontWeight: 700, color: '#000000', marginTop: 6, marginBottom: 3 }),
+        h6: rule({ fontFamily: 'IBM Plex Mono', fontSize: 10.5, fontWeight: 600, color: '#000000', marginTop: 6, marginBottom: 3 }),
+        body: rule({ fontFamily: 'Plus Jakarta Sans', fontSize: 12.5, lineHeight: 1.45, color: '#000000', marginBottom: 8 }),
+        blockquote: rule({
+          fontFamily: 'IBM Plex Mono',
+          fontSize: 11.5,
+          lineHeight: 1.4,
+          color: '#000000',
+          marginTop: 8,
+          marginBottom: 8,
+          paddingX: 10,
+          paddingY: 6,
+          accentWidth: 3,
+          accentPosition: 'left',
+          accentColor: '#000000',
+        }),
+        code: rule({
+          fontFamily: 'IBM Plex Mono',
+          fontSize: 11,
+          lineHeight: 1.35,
+          color: '#000000',
+          marginTop: 8,
+          marginBottom: 8,
+          paddingX: 8,
+          paddingY: 6,
+          backgroundColor: '#ffffff',
+          borderWidth: 1,
+          borderStyle: 'solid',
+          borderColor: '#000000',
+        }),
+        list: rule({ fontFamily: 'Plus Jakarta Sans', fontSize: 12, lineHeight: 1.45, color: '#000000', marginTop: 4, marginBottom: 8, paddingX: 18 }),
+        table: rule({
+          fontFamily: 'IBM Plex Mono',
+          fontSize: 11,
+          lineHeight: 1.35,
+          color: '#000000',
+          marginTop: 8,
+          marginBottom: 8,
+          paddingX: 6,
+          paddingY: 5,
+          borderWidth: 1,
+          borderStyle: 'solid',
+          borderColor: '#000000',
+          backgroundColor: '#ffffff',
+        }),
+        hr: rule({ marginTop: 10, marginBottom: 10, borderWidth: 2, borderStyle: 'solid', borderColor: '#000000' }),
+        link: rule({ fontFamily: 'IBM Plex Mono', fontWeight: 700, color: '#000000', marginBottom: 0 }),
+      },
+    },
+  },
 ];
 
 export const TARGET_LABELS: Array<{ key: StyleTargetKey; label: string }> = [
@@ -396,7 +726,17 @@ export function ruleToInlineStyle(r: Partial<ElementStyleRule>): React.CSSProper
   if (r.backgroundColor !== undefined) s.backgroundColor = r.backgroundColor;
   if (r.borderRadius !== undefined) s.borderRadius = `${r.borderRadius}px`;
   if (r.borderWidth !== undefined && r.borderStyle && r.borderStyle !== 'none' && r.borderWidth > 0) {
-    s.border = `${r.borderWidth}px ${r.borderStyle} ${r.borderColor || '#d0d7de'}`;
+    const sides = resolveBorderSides(r.borderSides);
+    const cssWidth = r.borderStyle === 'double' ? Math.max(3, r.borderWidth) : r.borderWidth;
+    const val = `${cssWidth}px ${r.borderStyle} ${r.borderColor || '#000000'}`;
+    if (sides.top && sides.right && sides.bottom && sides.left) {
+      s.border = val;
+    } else {
+      s.borderTop = sides.top ? val : 'none';
+      s.borderRight = sides.right ? val : 'none';
+      s.borderBottom = sides.bottom ? val : 'none';
+      s.borderLeft = sides.left ? val : 'none';
+    }
   } else if (r.borderStyle === 'none' || r.borderWidth === 0) {
     s.border = 'none';
   }
@@ -413,18 +753,28 @@ export function ruleToInlineStyle(r: Partial<ElementStyleRule>): React.CSSProper
  */
 export function buildMarkdownCssVars(config: MarkdownStyleConfig): React.CSSProperties {
   const c = config.container;
+  const cssWidth = c.borderStyle === 'double' ? Math.max(3, c.borderWidth) : c.borderWidth;
+  const sides = resolveBorderSides(c.borderSides);
+  const borderVal =
+    c.borderStyle !== 'none' && c.borderWidth > 0
+      ? `${cssWidth}px ${c.borderStyle} ${c.borderColor}`
+      : 'none';
   const vars: Record<string, string> = {
     '--md-max-w': `${c.maxWidth}px`,
     '--md-pad-x': `${c.paddingX}px`,
     '--md-pad-y': `${c.paddingY}px`,
+    '--md-margin-x': `${c.marginX ?? 0}px`,
+    '--md-margin-y': `${c.marginY ?? 0}px`,
     '--md-gap': `${c.paragraphGap}px`,
     '--md-bg': c.backgroundColor,
-    '--md-border':
-      c.borderStyle !== 'none' && c.borderWidth > 0
-        ? `${c.borderWidth}px ${c.borderStyle} ${c.borderColor}`
-        : 'none',
+    '--md-border': borderVal,
+    '--md-border-top': sides.top ? borderVal : 'none',
+    '--md-border-right': sides.right ? borderVal : 'none',
+    '--md-border-bottom': sides.bottom ? borderVal : 'none',
+    '--md-border-left': sides.left ? borderVal : 'none',
     '--md-radius': `${c.borderRadius}px`,
     '--md-base-font': `"${c.baseFontFamily}", system-ui, sans-serif`,
+    '--md-text-align': c.textAlign || 'left',
   };
 
   for (const [key, r] of Object.entries(config.elements)) {
