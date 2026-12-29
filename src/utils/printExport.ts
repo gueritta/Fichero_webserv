@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { LabelScene, PrinterStatus } from '../types/studio';
+import type { DitherMode, LabelScene, PrinterStatus, PrintJob } from '../types/studio';
 import {
   canvasToBlob,
   encodeGsV0,
@@ -14,6 +14,7 @@ import {
   type StudioLogSource,
 } from './studioLog';
 import {
+  computeExportPixelInfo,
   computePdfScaleFactor,
   exportPagesToPdf,
   PDF_EXPORT_DPI,
@@ -40,9 +41,16 @@ import {
 export interface PrintJobLogPayload {
   copies: number;
   mode: 'single' | 'nup' | 'divide' | 'batch';
-  status: 'queued' | 'sent' | 'exported' | 'failed';
+  status: PrintJob['status'];
   widthDots: number;
   heightDots: number;
+  dpi?: number;
+  pages?: number;
+  totalBytes?: number;
+  transport?: 'webble' | 'bridge' | 'local';
+  dither?: DitherMode;
+  startedAt?: number;
+  finishedAt?: number;
   note?: string;
   thumbUrl?: string;
 }
@@ -59,7 +67,13 @@ export interface PrintExportContext {
   dims: { w: number; h: number; gsBytes: number; wBytes: number };
   hasCounter: boolean;
   exportDpi?: number;
-  onLogJob: (job: PrintJobLogPayload) => void;
+  onLogJob: (job: PrintJobLogPayload) => PrintJob | void;
+  onDispatchStart?: (job: PrintJobLogPayload) => PrintJob | void;
+  onUpdateJobStatus?: (
+    id: string,
+    status: PrintJob['status'],
+    patch?: Partial<Pick<PrintJob, 'note' | 'finishedAt' | 'widthDots' | 'heightDots' | 'dpi' | 'pages' | 'totalBytes'>>
+  ) => void;
   onLog?: (level: StudioLogLevel, source: StudioLogSource, message: string, detail?: string) => void;
   onToast: (msg: string) => void;
 }
@@ -423,6 +437,8 @@ export async function sendPrintToBridgeOrQueue(
     hasCounter,
     exportDpi = PDF_EXPORT_DPI,
     onLogJob,
+    onDispatchStart,
+    onUpdateJobStatus,
     onLog,
     onToast,
   } = ctx;
@@ -432,14 +448,33 @@ export async function sendPrintToBridgeOrQueue(
   const webbleConnected = printerClient.isWebBleConnected();
   const ready =
     transportKind === 'webble' ? webbleConnected : Boolean(printer.bridgeUrl.trim()) && printer.connected;
+  const mode: PrintJobLogPayload['mode'] = splitEnabled
+    ? 'divide'
+    : scene.nup.enabled
+    ? 'nup'
+    : copies > 1 && hasCounter
+    ? 'batch'
+    : 'single';
+  const estPages = splitEnabled ? Math.max(1, splitPlan.splitCount) * copies : copies;
 
   if (!ready) {
+    const estRes = computeExportPixelInfo(
+      splitEnabled ? splitPlan.pageWidthMm : scene.label.w,
+      splitEnabled ? splitPlan.stripHeightMm : scene.label.h,
+      exportDpi
+    );
+    const estWBytes = Math.ceil(estRes.widthPx / 8);
     onLogJob({
       copies,
-      mode: splitEnabled ? 'divide' : scene.nup.enabled ? 'nup' : copies > 1 && hasCounter ? 'batch' : 'single',
+      mode,
       status: 'queued',
-      widthDots: dims.w,
-      heightDots: dims.h,
+      widthDots: estRes.widthPx || dims.w,
+      heightDots: estRes.heightPx || dims.h,
+      dpi: estRes.effectiveDpi,
+      pages: estPages,
+      totalBytes: estWBytes * (estRes.heightPx || dims.h) * estPages,
+      transport: 'local',
+      dither: scene.dither,
       note: 'Staged in local queue (printer offline)',
       thumbUrl,
     });
@@ -507,6 +542,7 @@ export async function sendPrintToBridgeOrQueue(
 
   const sentWBytes = Math.ceil(sentW / 8);
   const totalBytes = pages.reduce((sum, p) => sum + p[1] * p[2], 0);
+  const startedAt = Date.now();
   onLog?.(
     'packet',
     'print',
@@ -514,19 +550,52 @@ export async function sendPrintToBridgeOrQueue(
     `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${pages.length} page(s) · ${sentWBytes}B×${sentH} (${sentW}×${sentH} dots, ${totalBytes.toLocaleString()} B)`
   );
 
-  const res = await printerClient.sendPages(pages, 1, mapHardwareDensity(scene.density));
-  if (!res.ok) throw new Error(res.error || 'print job failed');
-
-  onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s) @ ${sentDpi} DPI`);
-  onLogJob({
+  const startedPayload: PrintJobLogPayload = {
     copies,
-    mode: splitEnabled ? 'divide' : scene.nup.enabled ? 'nup' : 'single',
-    status: 'sent',
+    mode,
+    status: 'printing',
     widthDots: sentW,
     heightDots: sentH,
-    note: `Sent via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
+    dpi: sentDpi,
+    pages: pages.length,
+    totalBytes,
+    transport: transportKind,
+    dither: scene.dither,
+    startedAt,
+    note: `Dispatching via ${transportKind} (${pages.length} page${pages.length === 1 ? '' : 's'} @ ${sentDpi} DPI)`,
     thumbUrl,
-  });
+  };
+  const activeJob = onDispatchStart?.(startedPayload);
+
+  try {
+    const res = await printerClient.sendPages(pages, 1, mapHardwareDensity(scene.density));
+    if (!res.ok) throw new Error(res.error || 'print job failed');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (activeJob && onUpdateJobStatus) {
+      onUpdateJobStatus(activeJob.id, 'failed', { note: msg, finishedAt: Date.now() });
+    }
+    throw err;
+  }
+
+  onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s) @ ${sentDpi} DPI`);
+  if (activeJob && onUpdateJobStatus) {
+    onUpdateJobStatus(activeJob.id, 'printing', {
+      note: `Printing via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
+      widthDots: sentW,
+      heightDots: sentH,
+      dpi: sentDpi,
+      pages: pages.length,
+      totalBytes,
+    });
+  } else {
+    onLogJob({
+      ...startedPayload,
+      status: 'sent',
+      finishedAt: Date.now(),
+      note: `Sent via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
+    });
+  }
   onToast(
     `Sent ${splitEnabled ? `${pages.length} split strip${pages.length === 1 ? '' : 's'}` : `${copies} label(s)`} @ ${sentDpi} DPI (${sentW}×${sentH} dots)`
   );

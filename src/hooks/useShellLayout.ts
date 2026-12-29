@@ -86,9 +86,11 @@ export function useShellLayout({ sceneRef, selectedIdRef }: UseShellLayoutParams
   const [topPanelTab, setTopPanelTab] = useState<TopPanelTab>(() => {
     try {
       const v = localStorage.getItem(STORAGE_KEYS.topPanelTab);
-      return v === 'history' || v === 'queue' || v === 'terminal' || v === 'settings' ? v : 'queue';
+      return v === 'monitor' || v === 'history' || v === 'queue' || v === 'terminal' || v === 'settings'
+        ? v
+        : 'monitor';
     } catch {
-      return 'queue';
+      return 'monitor';
     }
   });
   const [topPanelHeight, setTopPanelHeight] = useState<number>(() => {

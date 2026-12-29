@@ -7,7 +7,14 @@
  * The Studio only talks to this module: getPrinterStatus(), sendPages(), cancel().
  */
 
-import { WebBleTransport, type WebBlePrinterInfo } from './webBleTransport';
+import {
+  WebBleTransport,
+  type BleConnectOptions,
+  type BleConnectPhase,
+  type BleDeviceSummary,
+  type WebBlePrinterInfo,
+} from './webBleTransport';
+export type { BleConnectOptions, BleConnectPhase, BleDeviceSummary };
 import {
   detectTransport,
   normalizeBridgeUrl,
@@ -76,13 +83,50 @@ export class PrinterClient {
     return this.webble.isConnected();
   }
 
+  getWebBlePhase(): BleConnectPhase {
+    return this.webble.getPhase();
+  }
+
+  getWebBleError(): string | null {
+    return this.webble.getLastError();
+  }
+
+  getWebBleDeviceName(): string | null {
+    return this.webble.getConnectedDeviceName();
+  }
+
+  getWebBleDeviceId(): string | null {
+    return this.webble.getConnectedDeviceId();
+  }
+
+  canListRememberedBle(): boolean {
+    return this.webble.canListRemembered();
+  }
+
+  onWebBleStateChange(fn: () => void): () => void {
+    return this.webble.onStateChange(fn);
+  }
+
+  async getRememberedBleDevices(): Promise<BleDeviceSummary[]> {
+    return this.webble.getRememberedDevices();
+  }
+
   webbleDiag(): string {
     return this.webble.diag();
   }
 
-  /** Ask the browser to pick a printer and connect (Web Bluetooth only). */
-  async connectWebBle(): Promise<void> {
-    await this.webble.connect();
+  /** Ask the browser to pick a printer, bond/connect, and subscribe (Web Bluetooth only). */
+  async connectWebBle(options?: BleConnectOptions): Promise<BleDeviceSummary> {
+    return this.webble.connect(options);
+  }
+
+  /** Reconnect to a previously permitted BLE printer without re-opening the device picker. */
+  async reconnectWebBle(deviceId?: string, onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
+    return this.webble.reconnectRemembered(deviceId, onPhase);
+  }
+
+  async forgetWebBle(deviceId?: string): Promise<void> {
+    await this.webble.forgetDevice(deviceId);
   }
 
   async disconnectWebBle(): Promise<void> {

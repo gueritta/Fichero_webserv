@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type RollTrackerState, type SheetPreset } from '../types/studio';
+import { MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
 import type { HeadWidths } from '../utils/printerClient';
 import { makeThumbnailDataUrl } from '../engine/thermalEngine';
 import type {
@@ -44,7 +44,13 @@ interface PrintReviewModalProps {
   onConsumeRollLength: (lengthMm: number) => void;
   onClose: () => void;
   onUpdateQuality: (patch: { density?: number; speed?: number; dither?: DitherMode }) => void;
-  onLogJob: (job: PrintJobLogPayload) => void;
+  onLogJob: (job: PrintJobLogPayload) => PrintJob | void;
+  onUpdateJobStatus?: (
+    id: string,
+    status: PrintJob['status'],
+    patch?: Partial<Pick<PrintJob, 'note' | 'finishedAt' | 'widthDots' | 'heightDots' | 'dpi' | 'pages' | 'totalBytes'>>
+  ) => void;
+  onSwitchToMonitor?: () => void;
   onLog?: (level: StudioLogLevel, source: StudioLogSource, message: string, detail?: string) => void;
   onTelemetry?: (t: PacketTelemetry) => void;
   onToast: (msg: string) => void;
@@ -71,6 +77,8 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
   onClose,
   onUpdateQuality,
   onLogJob,
+  onUpdateJobStatus,
+  onSwitchToMonitor,
   onLog,
   onTelemetry,
   onToast,
@@ -212,6 +220,8 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
       hasCounter: Boolean(counterEl),
       exportDpi,
       onLogJob,
+      onDispatchStart: onLogJob,
+      onUpdateJobStatus,
       onLog,
       onToast,
     };
@@ -249,11 +259,17 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     if (!ctx) return;
     try {
       setActionBusy(true);
+      // Immediately switch to Live Monitor when Print is pressed
+      if (onSwitchToMonitor) {
+        onSwitchToMonitor();
+      }
       const outcome = await sendPrintToBridgeOrQueue(ctx);
       if (outcome === 'sent') {
         onConsumeRollLength(requiredLengthMm);
       }
-      onClose();
+      if (!onSwitchToMonitor) {
+        onClose();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onLog?.('error', 'print', 'Print send failed', msg);

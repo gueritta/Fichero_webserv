@@ -349,10 +349,18 @@ export interface PrintJob {
   widthDots: number;
   heightDots: number;
   mode: 'single' | 'nup' | 'divide' | 'batch';
-  status: 'queued' | 'sent' | 'exported' | 'failed';
+  status: 'queued' | 'printing' | 'paused' | 'sent' | 'exported' | 'aborted' | 'failed';
   note?: string;
   sceneJson: string;
   thumbUrl?: string;
+  dpi?: number;
+  pages?: number;
+  totalBytes?: number;
+  transport?: 'webble' | 'bridge' | 'local';
+  dither?: DitherMode;
+  startedAt?: number;
+  finishedAt?: number;
+  elapsedSec?: number;
 }
 
 export interface PrinterStatus {
@@ -397,7 +405,7 @@ export type InspectorMode = 'element' | 'sheet';
 export type ToolDrawerTab = 'snippets' | 'jobs';
 export type JobsSubTab = 'history' | 'queue';
 export type BottomPanelTab = 'inspector' | 'layers';
-export type TopPanelTab = 'history' | 'queue' | 'terminal' | 'settings';
+export type TopPanelTab = 'monitor' | 'history' | 'queue' | 'terminal' | 'settings';
 export type PreviewQuality = 'fast' | 'balanced' | 'high' | 'ultra';
 export type InspectorTab = 'inspector' | 'layers';
 

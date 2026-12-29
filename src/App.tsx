@@ -49,6 +49,10 @@ export default function App() {
   const [reviewInitialMode, setReviewInitialMode] = useState<'label' | 'divide'>('label');
   const [defaultDither, setDefaultDither] = useState<DitherMode>(() => loadDefaultDither());
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>(() => loadPreviewQuality());
+  const [monitorSubTabReq, setMonitorSubTabReq] = useState<{
+    subTab: 'overview' | 'link' | 'terminal' | 'queue';
+    seq: number;
+  }>({ subTab: 'overview', seq: 0 });
 
   // Lightweight refs bridging imperative cross-hook calls without circular dependencies
   const sceneRef = useRef<LabelScene | null>(null);
@@ -154,6 +158,47 @@ export default function App() {
     },
     [history.setScene, history.pushHistory, shell.showToast]
   );
+
+  const handleEditJob = useCallback(
+    (job: PrintJob) => {
+      try {
+        const loaded = JSON.parse(job.sceneJson) as LabelScene;
+        history.setScene(loaded);
+        history.pushHistory(loaded, 'Edit job from queue');
+        shell.setTopPanelOpen(false);
+        shell.setTopPanelExpandedMobile(false);
+        setReviewOpen(false);
+        shell.showToast(`Loaded "${job.labelName}" for editing`);
+      } catch {
+        shell.showToast('Could not load job for editing');
+      }
+    },
+    [history.setScene, history.pushHistory, shell.setTopPanelOpen, shell.setTopPanelExpandedMobile, shell.showToast]
+  );
+
+  const handleAbortAndEditJob = useCallback(
+    async (id: string) => {
+      const target = await pq.handleAbortAndEditJob(id);
+      if (target) {
+        handleEditJob(target);
+      }
+    },
+    [pq.handleAbortAndEditJob, handleEditJob]
+  );
+
+  const handleOpenMonitorSubTab = useCallback(
+    (subTab: 'overview' | 'link' | 'terminal' | 'queue') => {
+      setReviewOpen(false);
+      setMonitorSubTabReq((prev) => ({ subTab, seq: prev.seq + 1 }));
+      shell.setTopPanelTab('monitor');
+      shell.setTopPanelOpen(true);
+    },
+    [shell.setTopPanelTab, shell.setTopPanelOpen]
+  );
+
+  const handleSwitchToMonitor = useCallback(() => {
+    handleOpenMonitorSubTab('overview');
+  }, [handleOpenMonitorSubTab]);
 
   const handleLogJob = useMemo(
     () => pq.createJobLogger(history.scene),
@@ -373,6 +418,9 @@ export default function App() {
         queuedCount={pq.queuedCount}
         printInProgress={pq.printInProgress}
         cancellingPrint={pq.cancellingPrint}
+        hasActiveJob={pq.hasActiveJob}
+        activeJobPaused={pq.activeJobPaused}
+        deviceName={pq.bleDeviceName || pq.printer.model}
         topPanelOpen={shell.topPanelOpen}
         topPanelTab={shell.topPanelTab}
         leftRailTab={shell.leftRailTab}
@@ -402,6 +450,7 @@ export default function App() {
         }
         onOpenPrinterModal={() => pq.setPrinterModalOpen(true)}
         onToggleDevicePanel={shell.handleToggleDevicePanel}
+        onOpenMonitorSubTab={handleOpenMonitorSubTab}
         onCloseTopOrToggleInspector={() => {
           if (shell.topPanelOpen) {
             shell.setTopPanelOpen(false);
@@ -431,6 +480,8 @@ export default function App() {
       <TopPanel
         open={shell.topPanelOpen}
         activeTab={shell.topPanelTab}
+        requestedMonitorSubTab={monitorSubTabReq.subTab}
+        requestedMonitorSubTabSeq={monitorSubTabReq.seq}
         height={shell.topPanelHeight}
         expandedMobile={shell.topPanelExpandedMobile}
         logs={pq.logs}
@@ -451,8 +502,36 @@ export default function App() {
         onRunCommand={(cmd) => void cli.handleRunCliCommand(cmd)}
         onRestoreHistoryNode={history.restoreHistoryNode}
         onRepeatJob={handleRepeatJob}
+        onEditJob={handleEditJob}
         onDeleteJob={pq.handleDeleteJob}
         onClearJobs={pq.handleClearJobs}
+        printer={pq.printer}
+        transportKind={pq.transportKind}
+        webBleSupported={printerClient.isWebBleSupported()}
+        webBleConnected={printerClient.isWebBleConnected()}
+        blePhase={pq.blePhase}
+        bleDetail={pq.bleDetail}
+        bleError={pq.bleError}
+        bleDeviceName={pq.bleDeviceName}
+        rememberedBleDevices={pq.rememberedBleDevices}
+        rollTracker={actions.rollTracker}
+        activeJob={pq.activeJob}
+        activeJobElapsedSec={pq.activeJobElapsedSec}
+        hasActiveJob={pq.hasActiveJob}
+        activeJobPaused={pq.activeJobPaused}
+        onPauseResumeJob={pq.handlePauseResumeJob}
+        onAbortJob={(id) => void pq.handleAbortJob(id)}
+        onAbortAndEditJob={(id) => void handleAbortAndEditJob(id)}
+        onDismissActiveJob={pq.handleDismissActiveJob}
+        onSaveBridgeUrl={pq.handleSaveBridgeUrl}
+        onSaveThreshold={pq.handleSaveThreshold}
+        onPollNow={() => pq.pollPrinter()}
+        onConnectWebBle={(acceptAll) => void pq.handleConnectWebBle(acceptAll)}
+        onReconnectWebBle={(deviceId) => void pq.handleReconnectWebBle(deviceId)}
+        onDisconnectWebBle={() => void pq.handleDisconnectWebBle()}
+        onForgetWebBle={(deviceId) => void pq.handleForgetWebBle(deviceId)}
+        onUseWebBle={pq.handleUseWebBle}
+        onUseBridge={pq.handleUseBridge}
         defaultDither={defaultDither}
         sceneDither={history.scene.dither}
         previewQuality={previewQuality}
@@ -618,6 +697,8 @@ export default function App() {
         onClose={() => setReviewOpen(false)}
         onUpdateQuality={(patch) => history.handleUpdateScene(patch)}
         onLogJob={handleLogJob}
+        onUpdateJobStatus={pq.updateJobStatus}
+        onSwitchToMonitor={handleSwitchToMonitor}
         onLog={pq.appendLog}
         onTelemetry={pq.setPacketTelemetry}
         onToast={shell.showToast}
@@ -634,7 +715,15 @@ export default function App() {
         transportKind={pq.transportKind}
         webBleSupported={printerClient.isWebBleSupported()}
         webBleConnected={printerClient.isWebBleConnected()}
-        onConnectWebBle={pq.handleConnectWebBle}
+        blePhase={pq.blePhase}
+        bleDetail={pq.bleDetail}
+        bleError={pq.bleError}
+        bleDeviceName={pq.bleDeviceName}
+        rememberedBleDevices={pq.rememberedBleDevices}
+        onConnectWebBle={(acceptAll) => void pq.handleConnectWebBle(acceptAll)}
+        onReconnectWebBle={(deviceId) => void pq.handleReconnectWebBle(deviceId)}
+        onDisconnectWebBle={() => void pq.handleDisconnectWebBle()}
+        onForgetWebBle={(deviceId) => void pq.handleForgetWebBle(deviceId)}
         onUseWebBle={pq.handleUseWebBle}
         onUseBridge={pq.handleUseBridge}
       />

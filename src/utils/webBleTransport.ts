@@ -25,6 +25,27 @@ const FF03 = '0000ff03-0000-1000-8000-00805f9b34fb';
 const CHUNK_MAX = 180;
 const MTU_DEFAULT = 20;
 
+export type BleConnectPhase =
+  | 'idle'
+  | 'scanning'
+  | 'connecting'
+  | 'subscribing'
+  | 'ready'
+  | 'error';
+
+export interface BleDeviceSummary {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface BleConnectOptions {
+  /** When true, bypass name/service filters and show every nearby BLE device. */
+  acceptAll?: boolean;
+  /** Optional callback fired as the browser scans, bonds/connects, and subscribes. */
+  onPhase?: (phase: BleConnectPhase, detail?: string) => void;
+}
+
 export interface WebBlePrinterInfo {
   online: boolean;
   battery: number | null;
@@ -33,9 +54,54 @@ export interface WebBlePrinterInfo {
   serial: string | null;
 }
 
+const KNOWN_PRINTER_PREFIXES = ['FICHERO', 'Fichero', 'AiYin', 'Luck', 'LX', '6181', 'M02', 'A4'];
+
 // Minimal structural types for the Web Bluetooth API (not in default TS DOM lib).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyBluetooth = any;
+
+const LAST_BLE_DEVICE_KEY = 'fichero_studio_last_ble_device_v1';
+
+function saveLastBleDeviceMeta(id: string, name: string): void {
+  try {
+    localStorage.setItem(LAST_BLE_DEVICE_KEY, JSON.stringify({ id, name }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadLastBleDeviceMeta(): { id: string; name: string } | null {
+  try {
+    const raw = localStorage.getItem(LAST_BLE_DEVICE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: unknown; name?: unknown };
+    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+      return { id: typeof parsed.id === 'string' ? parsed.id : '', name: parsed.name.trim() };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatBleError(err: unknown): string {
+  if (!err) return WEB_BLE_ERROR.NO_DEVICE;
+  const name = err instanceof Error ? err.name : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  if (name === 'NotFoundError' || /cancelled|canceled|no device/i.test(msg)) {
+    return 'Selection cancelled. Turn on the printer and try again.';
+  }
+  if (name === 'SecurityError') {
+    return 'Bluetooth permission was denied. Allow Bluetooth/Nearby Devices and retry.';
+  }
+  if (name === 'NotSupportedError') {
+    return 'This device did not expose the thermal printer service (FF00).';
+  }
+  if (/gatt|disconnected|connection attempt failed|networkerror/i.test(msg)) {
+    return 'Could not complete pairing/connection. Keep the printer awake and close any other printer app, then retry.';
+  }
+  return msg || WEB_BLE_ERROR.NO_DEVICE;
+}
 
 export class WebBleTransport {
   private device: AnyBluetooth = null;
@@ -51,10 +117,88 @@ export class WebBleTransport {
   private discarded = false;
   private connected = false;
   private printing = false;
+  private deviceName: string | null = null;
+  private deviceId: string | null = null;
+  private phase: BleConnectPhase = 'idle';
+  private lastError: string | null = null;
+  private onDisconnectListener: (() => void) | null = null;
+  private stateListeners = new Set<() => void>();
+
+  onStateChange(fn: () => void): () => void {
+    this.stateListeners.add(fn);
+    return () => {
+      this.stateListeners.delete(fn);
+    };
+  }
+
+  private emitState(): void {
+    this.stateListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  private setPhase(phase: BleConnectPhase, error: string | null = null, onPhase?: BleConnectOptions['onPhase'], detail?: string): void {
+    this.phase = phase;
+    this.lastError = error;
+    onPhase?.(phase, detail);
+    this.emitState();
+  }
+
+  getPhase(): BleConnectPhase {
+    return this.phase;
+  }
+
+  getLastError(): string | null {
+    return this.lastError;
+  }
+
+  getConnectedDeviceName(): string | null {
+    if (this.connected && this.deviceName) return this.deviceName;
+    if (this.connected && this.device?.name) return String(this.device.name);
+    return this.deviceName ?? loadLastBleDeviceMeta()?.name ?? null;
+  }
+
+  getConnectedDeviceId(): string | null {
+    return this.deviceId ?? (this.device?.id ? String(this.device.id) : null);
+  }
 
   isSupported(): boolean {
     if (typeof navigator !== 'undefined' && 'bluetooth' in navigator) return true;
     return this.hasNativeBridge();
+  }
+
+  hasBrowserBluetooth(): boolean {
+    return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  }
+
+  /** Whether Chrome's persistent permitted-device list (`navigator.bluetooth.getDevices`) is available. */
+  canListRemembered(): boolean {
+    if (!this.hasBrowserBluetooth()) return false;
+    const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
+    return typeof bt?.getDevices === 'function';
+  }
+
+  /** Return printers already permitted in this browser (no prompt, no Android Settings needed on reconnect). */
+  async getRememberedDevices(): Promise<BleDeviceSummary[]> {
+    if (!this.canListRemembered()) {
+      const saved = loadLastBleDeviceMeta();
+      return saved ? [{ id: saved.id || 'last', name: saved.name, connected: this.connected }] : [];
+    }
+    try {
+      const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
+      const list: AnyBluetooth[] = await bt.getDevices();
+      return list.map((d) => ({
+        id: String(d.id || ''),
+        name: String(d.name || 'BLE Printer'),
+        connected: Boolean(d.gatt?.connected || (this.connected && this.deviceId && this.deviceId === String(d.id || ''))),
+      }));
+    } catch {
+      return [];
+    }
   }
 
   /** WebView Android : pont BLE natif injecté par l'APK (`window.AndroidBle`). */
@@ -89,87 +233,231 @@ export class WebBleTransport {
     return `web: credit=${this.credit} mtu=${this.mtu}`;
   }
 
-  /** Prompt the user to pick a print device, connect, and subscribe. */
-  async connect(): Promise<void> {
-    if (!this.isSupported()) throw new Error(WEB_BLE_ERROR.NOT_SUPPORTED);
+  /** Prompt the user to pick a nearby printer (works for unbonded BLE printers too), bond/connect, and subscribe. */
+  async connect(options: BleConnectOptions = {}): Promise<BleDeviceSummary> {
+    if (!this.isSupported()) {
+      const err = new Error(WEB_BLE_ERROR.NOT_SUPPORTED);
+      this.setPhase('error', err.message, options.onPhase);
+      throw err;
+    }
 
     // Chemin WebView Android : pont natif BluetoothGatt.
-    if (!(typeof navigator !== 'undefined' && 'bluetooth' in navigator) && this.hasNativeBridge()) {
-      await this.connectNative();
-      return;
+    if (!this.hasBrowserBluetooth() && this.hasNativeBridge()) {
+      return this.connectNative(options.onPhase);
     }
 
     const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
+    this.setPhase(
+      'scanning',
+      null,
+      options.onPhase,
+      options.acceptAll
+        ? 'Scanning all nearby Bluetooth devices…'
+        : 'Scanning for nearby thermal printers…'
+    );
 
-    // Prefer the 0000ff00 service; fall back to any device so a noisy scan
-    // still lets the user choose the FICHERO by name.
-    this.device = await bt.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: [SERVICE],
-    }).catch(async () => {
-      return bt.requestDevice({
-        filters: [{ namePrefix: 'FICHERO' }],
-        optionalServices: [SERVICE],
-      });
-    });
-
-    this.device.addEventListener('gattserverdisconnected', () => {
-      this.connected = false;
-    });
-
-    this.server = await this.device.gatt.connect();
-    const svc = await this.server.getPrimaryService(SERVICE);
-    this.writeChar = await svc.getCharacteristic(FF02);
-    this.notify1 = await svc.getCharacteristic(FF01);
-    this.notify3 = await svc.getCharacteristic(FF03);
-
-    this.connected = true;
-    this.credit = 0;
-    this.mtu = MTU_DEFAULT;
-    this.replyBuf = [];
-    this.discarded = false;
-
-    await this.notify1.startNotifications();
-    await this.notify3.startNotifications();
-
-    this.notify1.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
-      const b = this.bytesOf(e.target.value);
-      for (const x of b) this.replyBuf.push(x);
-      this.ingestReport(b);
-    });
-    this.notify3.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
-      const b = this.bytesOf(e.target.value);
-      if (b[0] === 0x01) {
-        this.credit += b[1] || 0;
-        this.wakeWaiters();
-      } else if (b[0] === 0x02 && b.length >= 3) {
-        this.mtu = b[1] | (b[2] << 8);
-        this.wakeWaiters();
+    let picked: AnyBluetooth;
+    try {
+      if (options.acceptAll) {
+        picked = await bt.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SERVICE],
+        });
+      } else {
+        // Smart printer filter: lets Chrome actively discover unbonded nearby
+        // printers advertising FF00 or known printer name prefixes without
+        // forcing the user to bond in Android Settings first or cluttering the
+        // picker with headphones/TVs. Never auto-opens a second picker on cancel.
+        picked = await bt.requestDevice({
+          filters: [
+            { services: [SERVICE] },
+            ...KNOWN_PRINTER_PREFIXES.map((namePrefix) => ({ namePrefix })),
+          ],
+          optionalServices: [SERVICE],
+        });
       }
-    });
+    } catch (err) {
+      const friendly = formatBleError(err);
+      this.setPhase('error', friendly, options.onPhase, friendly);
+      throw new Error(friendly);
+    }
+
+    return this.attachAndConnect(picked, options.onPhase);
   }
 
+  /** One-tap reconnect to a previously permitted printer without opening the picker. */
+  async reconnectRemembered(deviceId?: string, onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
+    if (!this.hasBrowserBluetooth()) {
+      if (this.hasNativeBridge()) return this.connectNative(onPhase);
+      throw new Error(WEB_BLE_ERROR.NOT_SUPPORTED);
+    }
+    if (!this.canListRemembered()) {
+      // Fallback to picker when browser lacks getDevices()
+      return this.connect({ onPhase });
+    }
+    const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
+    const list: AnyBluetooth[] = await bt.getDevices();
+    const target = deviceId
+      ? list.find((d) => String(d.id || '') === deviceId)
+      : list[0];
+    if (!target) {
+      return this.connect({ onPhase });
+    }
+    return this.attachAndConnect(target, onPhase);
+  }
+
+  /** Forget a previously permitted browser BLE device when supported. */
+  async forgetDevice(deviceId?: string): Promise<void> {
+    if (this.canListRemembered()) {
+      try {
+        const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
+        const list: AnyBluetooth[] = await bt.getDevices();
+        const target = deviceId
+          ? list.find((d) => String(d.id || '') === deviceId)
+          : this.device;
+        if (target && typeof target.forget === 'function') {
+          await target.forget();
+        }
+      } catch {
+        // ignore if unsupported by browser
+      }
+    }
+    try {
+      const saved = loadLastBleDeviceMeta();
+      if (!deviceId || (saved && saved.id === deviceId)) {
+        localStorage.removeItem(LAST_BLE_DEVICE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+    if (!deviceId || this.deviceId === deviceId) {
+      await this.disconnect();
+      this.device = null;
+      this.deviceId = null;
+      this.deviceName = null;
+      this.emitState();
+    }
+  }
+
+  private async attachAndConnect(picked: AnyBluetooth, onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
+    // Detach previous disconnect listener to avoid duplicates on reconnect
+    if (this.device && this.onDisconnectListener) {
+      try {
+        this.device.removeEventListener('gattserverdisconnected', this.onDisconnectListener);
+      } catch {
+        // ignore
+      }
+    }
+
+    this.device = picked;
+    this.deviceId = String(picked.id || '');
+    this.deviceName = String(picked.name || 'Thermal Printer');
+    saveLastBleDeviceMeta(this.deviceId, this.deviceName);
+
+    this.onDisconnectListener = () => {
+      this.connected = false;
+      this.setPhase('idle', null);
+    };
+    this.device.addEventListener('gattserverdisconnected', this.onDisconnectListener);
+
+    try {
+      // First-time Android BLE bonding often drops the initial GATT attempt
+      // right as the system pairing completes; retry once automatically.
+      this.setPhase('connecting', null, onPhase, `Pairing & connecting to ${this.deviceName}…`);
+      let lastConnectErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (attempt > 0) {
+            this.setPhase('connecting', null, onPhase, `Retrying link to ${this.deviceName}…`);
+            await new Promise((r) => setTimeout(r, 650));
+          }
+          this.server = await this.device.gatt.connect();
+          lastConnectErr = null;
+          break;
+        } catch (err) {
+          lastConnectErr = err;
+        }
+      }
+      if (lastConnectErr || !this.server) {
+        throw lastConnectErr || new Error('GATT connect failed');
+      }
+
+      this.setPhase('subscribing', null, onPhase, 'Opening printer data channel…');
+      const svc = await this.server.getPrimaryService(SERVICE);
+      this.writeChar = await svc.getCharacteristic(FF02);
+      this.notify1 = await svc.getCharacteristic(FF01);
+      this.notify3 = await svc.getCharacteristic(FF03);
+
+      this.credit = 0;
+      this.mtu = MTU_DEFAULT;
+      this.replyBuf = [];
+      this.discarded = false;
+
+      await this.notify1.startNotifications();
+      await this.notify3.startNotifications();
+
+      this.notify1.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
+        const b = this.bytesOf(e.target.value);
+        for (const x of b) this.replyBuf.push(x);
+        this.ingestReport(b);
+      });
+      this.notify3.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
+        const b = this.bytesOf(e.target.value);
+        if (b[0] === 0x01) {
+          this.credit += b[1] || 0;
+          this.wakeWaiters();
+        } else if (b[0] === 0x02 && b.length >= 3) {
+          this.mtu = b[1] | (b[2] << 8);
+          this.wakeWaiters();
+        }
+      });
+
+      this.connected = true;
+      this.setPhase('ready', null, onPhase, `Connected to ${this.deviceName}`);
+      return { id: this.deviceId, name: this.deviceName, connected: true };
+    } catch (err) {
+      this.connected = false;
+      const friendly = formatBleError(err);
+      this.setPhase('error', friendly, onPhase, friendly);
+      throw new Error(friendly);
+    }
+  }
 
   // ---- pont natif Android (WebView) ----------------------------------
 
-  private async connectNative(): Promise<void> {
+  private async connectNative(onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
     const n = this.native()!;
+    this.setPhase('scanning', null, onPhase, 'Opening Android Bluetooth picker…');
     // Bind the notification handler BEFORE the connect: the printer sends its
     // ff03 credit/MTU frames as soon as we subscribe, and we must not miss them.
     this.bindNativeNotifications();
     if (typeof n.pick === 'function') {
       const ok = n.pick();
-      if (!ok) throw new Error(n.error?.() || WEB_BLE_ERROR.NO_DEVICE);
+      if (!ok) {
+        const msg = n.error?.() || WEB_BLE_ERROR.NO_DEVICE;
+        this.setPhase('error', msg, onPhase, msg);
+        throw new Error(msg);
+      }
     }
-    // attente de la connexion GATT (isReady) — 12 s max
+    this.setPhase('connecting', null, onPhase, 'Connecting & bonding printer…');
+    // attente de la connexion GATT (isReady) — 15 s max for first-time bond prompt
     const t0 = Date.now();
     while (!n.isReady()) {
-      if (Date.now() - t0 > 12000) throw new Error(n.error?.() || WEB_BLE_ERROR.NO_DEVICE);
+      if (Date.now() - t0 > 15000) {
+        const msg = n.error?.() || 'Timed out waiting for printer bond/connection.';
+        this.setPhase('error', msg, onPhase, msg);
+        throw new Error(msg);
+      }
       await new Promise((r) => setTimeout(r, 120));
     }
     this.connected = true;
+    this.deviceName = typeof n.deviceName === 'function' ? String(n.deviceName() || 'FICHERO Printer') : 'FICHERO Printer';
+    this.deviceId = 'android-native';
+    saveLastBleDeviceMeta(this.deviceId, this.deviceName);
     this.replyBuf = [];
     this.discarded = false;
+    this.setPhase('ready', null, onPhase, `Connected to ${this.deviceName}`);
+    return { id: this.deviceId, name: this.deviceName, connected: true };
   }
 
   private nativeBound = false;
@@ -207,9 +495,10 @@ export class WebBleTransport {
   }
 
   async disconnect(): Promise<void> {
-    if (this.native()) {
+    if (this.native() && !this.hasBrowserBluetooth()) {
       this.native()!.disconnect?.();
       this.connected = false;
+      this.setPhase('idle', null);
       return;
     }
     try {
@@ -218,6 +507,10 @@ export class WebBleTransport {
       // ignore
     }
     this.connected = false;
+    this.writeChar = null;
+    this.notify1 = null;
+    this.notify3 = null;
+    this.setPhase('idle', null);
   }
 
 

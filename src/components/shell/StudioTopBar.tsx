@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Ban,
   Bookmark,
   ChevronDown,
@@ -39,6 +40,9 @@ export interface StudioTopBarProps {
   queuedCount: number;
   printInProgress: boolean;
   cancellingPrint: boolean;
+  hasActiveJob?: boolean;
+  activeJobPaused?: boolean;
+  deviceName?: string | null;
   topPanelOpen: boolean;
   topPanelTab: TopPanelTab;
   leftRailTab: LeftRailTabId | null;
@@ -62,6 +66,7 @@ export interface StudioTopBarProps {
   onToggleFitLock: () => void;
   onOpenPrinterModal: () => void;
   onToggleDevicePanel: (tab: TopPanelTab) => void;
+  onOpenMonitorSubTab?: (subTab: 'overview' | 'link' | 'terminal' | 'queue') => void;
   onCloseTopOrToggleInspector: () => void;
   onPrintAction: () => void;
   onAbortPrint: () => void;
@@ -78,6 +83,9 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   queuedCount,
   printInProgress,
   cancellingPrint,
+  hasActiveJob = false,
+  activeJobPaused = false,
+  deviceName = null,
   topPanelOpen,
   topPanelTab,
   leftRailTab,
@@ -101,6 +109,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   onToggleFitLock,
   onOpenPrinterModal,
   onToggleDevicePanel,
+  onOpenMonitorSubTab,
   onCloseTopOrToggleInspector,
   onPrintAction,
   onAbortPrint,
@@ -120,6 +129,12 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [toolsOverflowOpen, setToolsOverflowOpen] = useState(false);
+
+  useEffect(() => {
+    if (!printer.connected && statusMenuOpen) {
+      setStatusMenuOpen(false);
+    }
+  }, [printer.connected, statusMenuOpen]);
 
   const clearLongPress = () => {
     if (printLongPressTimerRef.current) {
@@ -153,6 +168,9 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
   const hasBatteryPct = printer.connected && printer.batteryPct !== null;
   const zoomPct = Math.round(zoom * 100);
+  const resolvedDeviceName = (deviceName || printer.model || 'Fichero Device').trim();
+  const monitorOpen =
+    topPanelOpen && (topPanelTab === 'monitor' || topPanelTab === 'queue' || topPanelTab === 'terminal');
 
   return (
     <header className="fs-topbar shrink-0 relative z-40" aria-label="Barre supérieure Fichero Studio">
@@ -163,16 +181,27 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           <div ref={statusContainerRef} className="relative min-w-0 max-w-full">
             <button
               type="button"
-              className={`fs-pill max-w-full ${statusMenuOpen ? 'bg-[#2c2f37]' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={statusMenuOpen}
-              onClick={() => setStatusMenuOpen((v) => !v)}
+              className={`fs-pill max-w-full ${statusMenuOpen && printer.connected ? 'bg-[#2c2f37]' : ''}`}
+              aria-haspopup={printer.connected ? 'menu' : undefined}
+              aria-expanded={printer.connected ? statusMenuOpen : undefined}
+              onClick={() => {
+                if (!printer.connected) {
+                  setStatusMenuOpen(false);
+                  if (onOpenMonitorSubTab) {
+                    onOpenMonitorSubTab('link');
+                  } else {
+                    onOpenPrinterModal();
+                  }
+                  return;
+                }
+                setStatusMenuOpen((v) => !v);
+              }}
               title={
                 printer.connected
-                  ? `Printer connected${hasBatteryPct ? ` · ${printer.batteryPct}% battery` : ''} — open device status & panels`
+                  ? `Printer connected${hasBatteryPct ? ` · ${printer.batteryPct}% battery` : ''} — open device menu`
                   : printer.lastError
-                  ? `Bridge error: ${printer.lastError}`
-                  : 'Printer offline — open device status & panels'
+                  ? `Offline (${printer.lastError}) — open Network & Connection settings`
+                  : 'Printer offline — click to open Network & Connection settings'
               }
             >
               <span className="relative inline-flex items-center justify-center shrink-0">
@@ -218,15 +247,19 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                   className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"
                 />
               )}
-              <ChevronDown
-                className={`w-[13px] h-[13px] text-[#98a0ae] shrink-0 transition-transform duration-150 ${
-                  statusMenuOpen ? 'rotate-180 text-white' : ''
-                }`}
-              />
+              {printer.connected ? (
+                <ChevronDown
+                  className={`w-[13px] h-[13px] text-[#98a0ae] shrink-0 transition-transform duration-150 ${
+                    statusMenuOpen ? 'rotate-180 text-white' : ''
+                  }`}
+                />
+              ) : (
+                <Wifi className="w-[12.5px] h-[12.5px] text-[#8e96a6] shrink-0" />
+              )}
             </button>
 
             <AnchoredPopover
-              open={statusMenuOpen}
+              open={statusMenuOpen && printer.connected}
               onClose={() => setStatusMenuOpen(false)}
               containerRef={statusContainerRef}
               align="left"
@@ -240,16 +273,61 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setStatusMenuOpen(false);
-                  onOpenPrinterModal();
+                  if (onOpenMonitorSubTab) {
+                    onOpenMonitorSubTab('overview');
+                  } else {
+                    onToggleDevicePanel('monitor');
+                  }
                 }}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] transition-colors"
+                className={`w-full min-h-[48px] px-3 py-2.5 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
+                  monitorOpen
+                    ? 'bg-[#e85d2a]/15 text-white'
+                    : 'hover:bg-[#262932] text-[#eceef2]'
+                }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <Wifi className={`w-4 h-4 shrink-0 ${printer.connected ? 'text-[#22c55e]' : 'text-[#8e96a6]'}`} />
-                  <span className="text-[12.5px] font-medium truncate">Connection & Network</span>
+                  <Activity
+                    className={`w-4 h-4 shrink-0 ${
+                      hasActiveJob
+                        ? activeJobPaused
+                          ? 'text-amber-400'
+                          : 'text-emerald-400 animate-pulse'
+                        : 'text-emerald-400'
+                    }`}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium font-mono truncate">
+                      {resolvedDeviceName}
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[10.5px] text-[#8e96a6]">
+                      <span>{hasBatteryPct ? `${printer.batteryPct}%` : 'Connected'}</span>
+                      {queuedCount > 0 && (
+                        <span className="text-[#e85d2a] font-medium">· {queuedCount} queued</span>
+                      )}
+                      {terminalHasAlert && (
+                        <span className="text-amber-400 font-medium">· Alert</span>
+                      )}
+                    </span>
+                  </span>
                 </span>
-                <span className="text-[11px] font-mono tabular-nums text-[#98a0ae] shrink-0">
-                  {printer.connected ? (printer.lastError ? 'Error' : 'Online') : 'Offline'}
+                <span
+                  className={`text-[11px] font-mono shrink-0 ${
+                    hasActiveJob
+                      ? activeJobPaused
+                        ? 'text-amber-300 font-medium'
+                        : 'text-emerald-300 font-medium'
+                      : printer.lastError
+                      ? 'text-red-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {hasActiveJob
+                    ? activeJobPaused
+                      ? 'Paused'
+                      : 'Printing'
+                    : printer.lastError
+                    ? 'Error'
+                    : 'Online'}
                 </span>
               </button>
 
@@ -258,25 +336,19 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setStatusMenuOpen(false);
-                  onOpenPrinterModal();
+                  if (onOpenMonitorSubTab) {
+                    onOpenMonitorSubTab('link');
+                  } else {
+                    onOpenPrinterModal();
+                  }
                 }}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] transition-colors"
+                className="w-full min-h-[42px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] text-[#eceef2] transition-colors"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <span aria-hidden="true" className="fs-battery-glyph">
-                    <span className="fs-battery-body">
-                      <span
-                        className="fs-battery-fill"
-                        style={{ width: `${hasBatteryPct ? printer.batteryPct : 0}%` }}
-                      />
-                    </span>
-                    <span className="fs-battery-nub" />
-                  </span>
-                  <span className="text-[12.5px] font-medium truncate">Battery Telemetry</span>
+                  <Wifi className="w-4 h-4 shrink-0 text-[#98a0ae]" />
+                  <span className="text-[12.5px] font-medium truncate">Network &amp; Connection</span>
                 </span>
-                <span className="text-[11px] font-mono tabular-nums text-[#98a0ae] shrink-0">
-                  {hasBatteryPct ? `${printer.batteryPct}%` : '—'}
-                </span>
+                <span className="text-[11px] text-[#98a0ae] shrink-0">Settings</span>
               </button>
 
               <div className="my-1 border-t border-[#292c34]" />
@@ -286,63 +358,9 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setStatusMenuOpen(false);
-                  onToggleDevicePanel('terminal');
-                }}
-                className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
-                  topPanelOpen && topPanelTab === 'terminal'
-                    ? 'bg-[#e85d2a]/15 text-white'
-                    : 'hover:bg-[#262932] text-[#eceef2]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Terminal className="w-4 h-4 shrink-0 text-[#98a0ae]" />
-                  <span className="text-[12.5px] font-medium truncate">Device Terminal</span>
-                </span>
-                <span className="text-[11px] text-[#98a0ae] shrink-0">
-                  {terminalHasAlert ? (
-                    <span className="text-amber-400 font-medium">Alert</span>
-                  ) : topPanelOpen && topPanelTab === 'terminal' ? (
-                    'Open'
-                  ) : (
-                    'Toggle'
-                  )}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setStatusMenuOpen(false);
-                  onToggleDevicePanel('queue');
-                }}
-                className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
-                  topPanelOpen && topPanelTab === 'queue'
-                    ? 'bg-[#e85d2a]/15 text-white'
-                    : 'hover:bg-[#262932] text-[#eceef2]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <ListOrdered className="w-4 h-4 shrink-0 text-[#98a0ae]" />
-                  <span className="text-[12.5px] font-medium truncate">Print Queue</span>
-                </span>
-                <span
-                  className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                    queuedCount > 0 ? 'text-[#e85d2a] font-semibold' : 'text-[#98a0ae]'
-                  }`}
-                >
-                  {queuedCount > 0 ? `${queuedCount} waiting` : 'Empty'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setStatusMenuOpen(false);
                   onToggleDevicePanel('history');
                 }}
-                className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
+                className={`w-full min-h-[42px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
                   topPanelOpen && topPanelTab === 'history'
                     ? 'bg-[#e85d2a]/15 text-white'
                     : 'hover:bg-[#262932] text-[#eceef2]'
@@ -357,8 +375,6 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 </span>
               </button>
 
-              <div className="my-1 border-t border-[#292c34]" />
-
               <button
                 type="button"
                 role="menuitem"
@@ -366,7 +382,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                   setStatusMenuOpen(false);
                   onToggleDevicePanel('settings');
                 }}
-                className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
+                className={`w-full min-h-[42px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
                   topPanelOpen && topPanelTab === 'settings'
                     ? 'bg-[#e85d2a]/15 text-white'
                     : 'hover:bg-[#262932] text-[#eceef2]'

@@ -4,10 +4,13 @@ import type {
   FontRef,
   HistoryNode,
   PreviewQuality,
+  PrinterStatus,
   PrintJob,
+  RollTrackerState,
   ServerAssetRecord,
   TopPanelTab,
 } from '../types/studio';
+import type { BleConnectPhase, BleDeviceSummary } from '../utils/printerClient';
 import type { PacketTelemetry, StudioLogEntry } from '../utils/studioLog';
 import {
   TOP_PANEL_MAX_HEIGHT_RATIO,
@@ -18,14 +21,15 @@ import {
   type TerminalSubTab,
 } from './top-panel/topPanelConfig';
 import { TopPanelHeader } from './top-panel/TopPanelHeader';
+import { TopPanelMonitorTab, type MonitorSubTab } from './top-panel/TopPanelMonitorTab';
 import { TopPanelHistoryTab } from './top-panel/TopPanelHistoryTab';
-import { TopPanelQueueTab } from './top-panel/TopPanelQueueTab';
-import { TopPanelTerminalTab } from './top-panel/TopPanelTerminalTab';
 import { TopPanelSettingsTab } from './top-panel/TopPanelSettingsTab';
 
 interface TopPanelProps {
   open: boolean;
   activeTab: TopPanelTab;
+  requestedMonitorSubTab?: MonitorSubTab | null;
+  requestedMonitorSubTabSeq?: number;
   height: number;
   expandedMobile: boolean;
   logs: StudioLogEntry[];
@@ -43,8 +47,36 @@ interface TopPanelProps {
   onRunCommand: (cmd: string) => void;
   onRestoreHistoryNode: (node: HistoryNode) => void;
   onRepeatJob: (job: PrintJob) => void;
+  onEditJob: (job: PrintJob) => void;
   onDeleteJob: (id: string) => void;
   onClearJobs: () => void;
+  printer: PrinterStatus;
+  transportKind: 'webble' | 'bridge';
+  webBleSupported: boolean;
+  webBleConnected: boolean;
+  blePhase: BleConnectPhase;
+  bleDetail: string | null;
+  bleError: string | null;
+  bleDeviceName: string | null;
+  rememberedBleDevices: BleDeviceSummary[];
+  rollTracker: RollTrackerState;
+  activeJob: PrintJob | null;
+  activeJobElapsedSec: number;
+  hasActiveJob: boolean;
+  activeJobPaused: boolean;
+  onPauseResumeJob: (id: string) => void;
+  onAbortJob: (id: string) => void;
+  onAbortAndEditJob: (id: string) => void;
+  onDismissActiveJob: (id: string) => void;
+  onSaveBridgeUrl: (url: string) => void;
+  onSaveThreshold: (pct: number) => void;
+  onPollNow: () => void;
+  onConnectWebBle: (acceptAll?: boolean) => void;
+  onReconnectWebBle: (deviceId?: string) => void;
+  onDisconnectWebBle: () => void;
+  onForgetWebBle: (deviceId?: string) => void;
+  onUseWebBle: () => void;
+  onUseBridge: () => void;
   defaultDither: DitherMode;
   sceneDither: DitherMode;
   previewQuality: PreviewQuality;
@@ -62,6 +94,8 @@ interface TopPanelProps {
 export const TopPanel: React.FC<TopPanelProps> = ({
   open,
   activeTab,
+  requestedMonitorSubTab = null,
+  requestedMonitorSubTabSeq = 0,
   height,
   expandedMobile,
   logs,
@@ -79,8 +113,36 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   onRunCommand,
   onRestoreHistoryNode,
   onRepeatJob,
+  onEditJob,
   onDeleteJob,
   onClearJobs,
+  printer,
+  transportKind,
+  webBleSupported,
+  webBleConnected,
+  blePhase,
+  bleDetail,
+  bleError,
+  bleDeviceName,
+  rememberedBleDevices,
+  rollTracker,
+  activeJob,
+  activeJobElapsedSec,
+  hasActiveJob,
+  activeJobPaused,
+  onPauseResumeJob,
+  onAbortJob,
+  onAbortAndEditJob,
+  onDismissActiveJob,
+  onSaveBridgeUrl,
+  onSaveThreshold,
+  onPollNow,
+  onConnectWebBle,
+  onReconnectWebBle,
+  onDisconnectWebBle,
+  onForgetWebBle,
+  onUseWebBle,
+  onUseBridge,
   defaultDither,
   sceneDither,
   previewQuality,
@@ -209,6 +271,13 @@ export const TopPanel: React.FC<TopPanelProps> = ({
     }
   };
 
+  const deviceLabel = (bleDeviceName || printer.model || 'Fichero Device').trim();
+  const isMonitorGroup =
+    activeTab === 'monitor' || activeTab === 'queue' || activeTab === 'terminal';
+  const monitorInitialSubTab: MonitorSubTab =
+    requestedMonitorSubTab ??
+    (activeTab === 'queue' ? 'queue' : activeTab === 'terminal' ? 'terminal' : 'overview');
+
   return (
     <section
       role="dialog"
@@ -227,6 +296,9 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         warnCount={warnCount}
         errorCount={errorCount}
         terminalAlert={terminalAlert}
+        deviceLabel={deviceLabel}
+        hasActiveJob={hasActiveJob}
+        activeJobPaused={activeJobPaused}
         tabMenuOpen={tabMenuOpen}
         termMoreOpen={termMoreOpen}
         onTabChange={onTabChange}
@@ -244,34 +316,62 @@ export const TopPanel: React.FC<TopPanelProps> = ({
       />
 
       {/* PANEL CONTENT */}
-      {activeTab === 'history' && (
-        <TopPanelHistoryTab
-          orderedHistory={orderedHistory}
-          activeHistoryId={activeHistoryId}
-          onRestoreHistoryNode={onRestoreHistoryNode}
-        />
-      )}
-
-      {activeTab === 'queue' && (
-        <TopPanelQueueTab
+      {isMonitorGroup && (
+        <TopPanelMonitorTab
+          initialSubTab={monitorInitialSubTab}
+          initialSubTabSeq={requestedMonitorSubTabSeq}
+          printer={printer}
+          transportKind={transportKind}
+          webBleSupported={webBleSupported}
+          webBleConnected={webBleConnected}
+          blePhase={blePhase}
+          bleDetail={bleDetail}
+          bleError={bleError}
+          bleDeviceName={bleDeviceName}
+          rememberedBleDevices={rememberedBleDevices}
+          rollTracker={rollTracker}
           jobs={jobs}
-          onRepeatJob={onRepeatJob}
-          onDeleteJob={onDeleteJob}
-          onClearJobs={onClearJobs}
-        />
-      )}
-
-      {activeTab === 'terminal' && (
-        <TopPanelTerminalTab
+          activeJob={activeJob}
+          activeJobElapsedSec={activeJobElapsedSec}
           termTab={termTab}
+          filter={filter}
           telemetry={telemetry}
           filteredLogs={filteredLogs}
           cmdInput={cmdInput}
           listRef={listRef}
           inputRef={inputRef}
+          onTermTabChange={setTermTab}
+          onFilterChange={setFilter}
+          onClearLogs={onClearLogs}
+          onCopyLog={handleCopyLog}
           onCmdInputChange={setCmdInput}
           onCmdKeyDown={handleKeyDown}
           onSubmitCommand={submitCommand}
+          onPauseResumeJob={onPauseResumeJob}
+          onAbortJob={onAbortJob}
+          onAbortAndEditJob={onAbortAndEditJob}
+          onDismissActiveJob={onDismissActiveJob}
+          onRepeatJob={onRepeatJob}
+          onEditJob={onEditJob}
+          onDeleteJob={onDeleteJob}
+          onClearJobs={onClearJobs}
+          onSaveBridgeUrl={onSaveBridgeUrl}
+          onSaveThreshold={onSaveThreshold}
+          onPollNow={onPollNow}
+          onConnectWebBle={onConnectWebBle}
+          onReconnectWebBle={onReconnectWebBle}
+          onDisconnectWebBle={onDisconnectWebBle}
+          onForgetWebBle={onForgetWebBle}
+          onUseWebBle={onUseWebBle}
+          onUseBridge={onUseBridge}
+        />
+      )}
+
+      {activeTab === 'history' && (
+        <TopPanelHistoryTab
+          orderedHistory={orderedHistory}
+          activeHistoryId={activeHistoryId}
+          onRestoreHistoryNode={onRestoreHistoryNode}
         />
       )}
 

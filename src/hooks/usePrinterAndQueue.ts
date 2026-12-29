@@ -24,8 +24,11 @@ import type {
 import {
   fetchHeadWidths,
   printerClient,
+  type BleConnectPhase,
+  type BleDeviceSummary,
   type HeadWidths,
 } from '../utils/printerClient';
+import type { PrintJobLogPayload } from '../utils/printExport';
 
 export interface UsePrinterAndQueueParams {
   topPanelOpen: boolean;
@@ -74,13 +77,44 @@ export function usePrinterAndQueue({
   const [packetTelemetry, setPacketTelemetry] = useState<PacketTelemetry | null>(null);
   const [headWidths, setHeadWidths] = useState<HeadWidths | null>(null);
   const [jobs, setJobs] = useState<PrintJob[]>(() => loadJobs());
+  const [activeJobId, setActiveJobId] = useState<string | null>(() => {
+    const initial = loadJobs();
+    return initial.find((j) => j.status === 'printing' || j.status === 'paused')?.id ?? null;
+  });
+  const [activeJobElapsedSec, setActiveJobElapsedSec] = useState(0);
 
   // FR-3 / FR-15 Live Printer Bridge status
   const [printer, setPrinter] = useState<PrinterStatus>(() => createDefaultPrinterStatus());
   const [printerModalOpen, setPrinterModalOpen] = useState(false);
   const [transportKind, setTransportKind] = useState<'webble' | 'bridge'>('bridge');
   const [, setWebBleTick] = useState(0);
+  const [blePhase, setBlePhase] = useState<BleConnectPhase>(() => printerClient.getWebBlePhase());
+  const [bleDetail, setBleDetail] = useState<string | null>(null);
+  const [bleError, setBleError] = useState<string | null>(() => printerClient.getWebBleError());
+  const [bleDeviceName, setBleDeviceName] = useState<string | null>(() => printerClient.getWebBleDeviceName());
+  const [rememberedBleDevices, setRememberedBleDevices] = useState<BleDeviceSummary[]>([]);
   const [cancellingPrint, setCancellingPrint] = useState(false);
+
+  const refreshRememberedBle = useCallback(async () => {
+    const list = await printerClient.getRememberedBleDevices();
+    setRememberedBleDevices(list);
+  }, []);
+
+  useEffect(() => {
+    const unsub = printerClient.onWebBleStateChange(() => {
+      const connected = printerClient.isWebBleConnected();
+      setBlePhase(printerClient.getWebBlePhase());
+      setBleError(printerClient.getWebBleError());
+      setBleDeviceName(printerClient.getWebBleDeviceName());
+      setWebBleTick((n) => n + 1);
+      if (printerClient.getTransportKind() === 'webble' && !connected) {
+        setPrinter((prev) => (prev.connected ? { ...prev, connected: false, lastChecked: Date.now() } : prev));
+      }
+      void refreshRememberedBle();
+    });
+    void refreshRememberedBle();
+    return unsub;
+  }, [refreshRememberedBle]);
 
   const appendLog = useCallback(
     (level: StudioLogLevel, source: StudioLogSource, message: string, detail?: string) => {
@@ -167,18 +201,35 @@ export function usePrinterAndQueue({
     };
   }, [pollPrinter, appendLog]);
 
+  const activeJob = useMemo(
+    () => (activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null),
+    [jobs, activeJobId]
+  );
+
+  // Tick elapsed timer every 1s only while active job is actively printing
+  useEffect(() => {
+    if (!activeJob) {
+      setActiveJobElapsedSec(0);
+      return;
+    }
+    if (typeof activeJob.elapsedSec === 'number' && activeJob.status === 'paused') {
+      setActiveJobElapsedSec(activeJob.elapsedSec);
+      return;
+    }
+    if (activeJob.status !== 'printing') return;
+    const baseElapsed = activeJob.elapsedSec ?? 0;
+    const startRef = activeJob.startedAt ?? activeJob.timestamp;
+    setActiveJobElapsedSec(Math.max(baseElapsed, Math.floor((Date.now() - startRef) / 1000)));
+    const id = window.setInterval(() => {
+      setActiveJobElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeJob?.id, activeJob?.status]);
+
   // FR-14 Job logging
   const createJobLogger = useCallback(
     (scene: LabelScene) =>
-      (entry: {
-        copies: number;
-        mode: 'single' | 'nup' | 'divide' | 'batch';
-        status: 'queued' | 'sent' | 'exported' | 'failed';
-        widthDots: number;
-        heightDots: number;
-        note?: string;
-        thumbUrl?: string;
-      }) => {
+      (entry: PrintJobLogPayload): PrintJob => {
         const job: PrintJob = {
           id: uid('job'),
           timestamp: Date.now(),
@@ -190,6 +241,14 @@ export function usePrinterAndQueue({
           heightDots: entry.heightDots,
           mode: entry.mode,
           status: entry.status,
+          dpi: entry.dpi,
+          pages: entry.pages,
+          totalBytes: entry.totalBytes,
+          transport: entry.transport,
+          dither: entry.dither ?? scene.dither,
+          startedAt: entry.startedAt,
+          finishedAt: entry.finishedAt,
+          elapsedSec: 0,
           note: entry.note,
           sceneJson: JSON.stringify(scene),
           thumbUrl: entry.thumbUrl,
@@ -199,8 +258,126 @@ export function usePrinterAndQueue({
           saveJobs(next);
           return next;
         });
+        if (entry.status === 'printing' || entry.status === 'paused') {
+          setActiveJobId(job.id);
+          setActiveJobElapsedSec(0);
+        }
+        return job;
       },
     []
+  );
+
+  const updateJobStatus = useCallback(
+    (
+      id: string,
+      status: PrintJob['status'],
+      patch?: Partial<
+        Pick<
+          PrintJob,
+          'note' | 'finishedAt' | 'widthDots' | 'heightDots' | 'dpi' | 'pages' | 'totalBytes' | 'elapsedSec' | 'startedAt'
+        >
+      >
+    ) => {
+      setJobs((prev) => {
+        const next = prev.map((j) => (j.id === id ? { ...j, status, ...patch } : j));
+        saveJobs(next);
+        return next;
+      });
+      if (status === 'printing' || status === 'paused') {
+        setActiveJobId(id);
+      } else {
+        setActiveJobId((cur) => (cur === id ? null : cur));
+      }
+    },
+    []
+  );
+
+  const handlePauseResumeJob = useCallback(
+    (id: string) => {
+      const target = jobs.find((j) => j.id === id);
+      if (!target) return;
+      if (target.status === 'printing') {
+        updateJobStatus(id, 'paused', {
+          elapsedSec: activeJobElapsedSec,
+          note: 'Paused locally in Live Monitor (hardware pause depends on printer/bridge)',
+        });
+        appendLog('warn', 'print', `Job paused locally (${target.labelName})`, 'Firmware/bridge pause may not stop buffered lines');
+        showToast('Job paused in monitor (local tracking)');
+      } else if (target.status === 'paused') {
+        updateJobStatus(id, 'printing', {
+          startedAt: Date.now() - activeJobElapsedSec * 1000,
+          elapsedSec: activeJobElapsedSec,
+          note: `Resumed monitoring (${target.transport || 'bridge'})`,
+        });
+        appendLog('info', 'print', `Job resumed (${target.labelName})`);
+        showToast('Job resumed');
+      }
+    },
+    [jobs, activeJobElapsedSec, updateJobStatus, appendLog, showToast]
+  );
+
+  const handleAbortJob = useCallback(
+    async (id: string) => {
+      const target = jobs.find((j) => j.id === id);
+      if (!target) return;
+      const kind = printerClient.getTransportKind();
+      let note = 'Aborted from Live Monitor';
+      if (kind === 'bridge' && printer.connected) {
+        setCancellingPrint(true);
+        try {
+          const res = await printerClient.cancel();
+          if (!res.ok) {
+            note = `Aborted locally (bridge cancel failed: ${res.error || 'error'})`;
+            appendLog('warn', 'print', 'Bridge cancel error on abort', res.error || 'error');
+          } else {
+            note = 'Aborted via HTTP bridge';
+            appendLog('warn', 'print', 'POST /api/cancel OK', target.labelName);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          note = `Aborted locally (bridge cancel failed: ${msg})`;
+          appendLog('error', 'print', 'Bridge cancel exception', msg);
+        } finally {
+          setCancellingPrint(false);
+        }
+      } else if (kind === 'webble') {
+        note = 'Aborted in monitor (Web Bluetooth does not support remote cancel)';
+        appendLog('warn', 'print', 'Abort requested on Web Bluetooth', 'Remote hardware cancel is unsupported over WebBLE');
+      }
+      updateJobStatus(id, 'aborted', {
+        finishedAt: Date.now(),
+        elapsedSec: activeJobElapsedSec,
+        note,
+      });
+      showToast(note);
+    },
+    [jobs, printer.connected, activeJobElapsedSec, updateJobStatus, appendLog, showToast]
+  );
+
+  const handleAbortAndEditJob = useCallback(
+    async (id: string): Promise<PrintJob | null> => {
+      const target = jobs.find((j) => j.id === id) ?? null;
+      if (!target) return null;
+      await handleAbortJob(id);
+      return target;
+    },
+    [jobs, handleAbortJob]
+  );
+
+  const handleDismissActiveJob = useCallback(
+    (id: string) => {
+      const target = jobs.find((j) => j.id === id);
+      if (!target) return;
+      updateJobStatus(id, 'sent', {
+        finishedAt: Date.now(),
+        elapsedSec: activeJobElapsedSec,
+        note: target.transport
+          ? `Sent via ${target.transport} (${target.widthDots}×${target.heightDots} dots${target.dpi ? ` · ${target.dpi} DPI` : ''})`
+          : 'Completed',
+      });
+      appendLog('info', 'print', `Job marked complete (${target.labelName})`);
+    },
+    [jobs, activeJobElapsedSec, updateJobStatus, appendLog]
   );
 
   const handleDeleteJob = useCallback((id: string) => {
@@ -209,11 +386,14 @@ export function usePrinterAndQueue({
       saveJobs(next);
       return next;
     });
+    setActiveJobId((cur) => (cur === id ? null : cur));
   }, []);
 
   const handleClearJobs = useCallback(() => {
     setJobs([]);
     saveJobs([]);
+    setActiveJobId(null);
+    setActiveJobElapsedSec(0);
   }, []);
 
   const handleCancelPrint = useCallback(async () => {
@@ -294,24 +474,97 @@ export function usePrinterAndQueue({
     setPrinter((prev) => ({ ...prev, lowBatteryThreshold: pct }));
   }, []);
 
-  const handleConnectWebBle = useCallback(async () => {
-    try {
-      await printerClient.connectWebBle();
+  const handleConnectWebBle = useCallback(
+    async (acceptAll = false) => {
+      setBleError(null);
+      setBleDetail(acceptAll ? 'Scanning all Bluetooth devices…' : 'Scanning for nearby printers…');
+      try {
+        const dev = await printerClient.connectWebBle({
+          acceptAll,
+          onPhase: (phase, detail) => {
+            setBlePhase(phase);
+            if (detail) setBleDetail(detail);
+          },
+        });
+        setBleDeviceName(dev.name);
+        setWebBleTick((n) => n + 1);
+        setTransportKind('webble');
+        printerClient.setChoice('webble');
+        appendLog('info', 'printer', `Connected via Web Bluetooth`, dev.name);
+        showToast(`Connected to ${dev.name}`);
+        await refreshRememberedBle();
+        await pollPrinter();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Web Bluetooth connect failed';
+        setBleError(msg);
+        setBleDetail(null);
+        appendLog('warn', 'printer', 'Web Bluetooth connect failed', msg);
+        showToast(msg);
+      }
+    },
+    [pollPrinter, refreshRememberedBle, appendLog, showToast]
+  );
+
+  const handleReconnectWebBle = useCallback(
+    async (deviceId?: string) => {
+      setBleError(null);
+      setBleDetail('Reconnecting to saved printer…');
+      try {
+        const dev = await printerClient.reconnectWebBle(deviceId, (phase, detail) => {
+          setBlePhase(phase);
+          if (detail) setBleDetail(detail);
+        });
+        setBleDeviceName(dev.name);
+        setWebBleTick((n) => n + 1);
+        setTransportKind('webble');
+        printerClient.setChoice('webble');
+        appendLog('info', 'printer', `Reconnected via Web Bluetooth`, dev.name);
+        showToast(`Connected to ${dev.name}`);
+        await refreshRememberedBle();
+        await pollPrinter();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Reconnect failed';
+        setBleError(msg);
+        setBleDetail(null);
+        appendLog('warn', 'printer', 'Web Bluetooth reconnect failed', msg);
+        showToast(msg);
+      }
+    },
+    [pollPrinter, refreshRememberedBle, appendLog, showToast]
+  );
+
+  const handleDisconnectWebBle = useCallback(async () => {
+    await printerClient.disconnectWebBle();
+    setBlePhase('idle');
+    setBleDetail(null);
+    setBleError(null);
+    setWebBleTick((n) => n + 1);
+    setPrinter((prev) => ({ ...prev, connected: false, lastChecked: Date.now() }));
+    await refreshRememberedBle();
+    showToast('Printer disconnected');
+  }, [refreshRememberedBle, showToast]);
+
+  const handleForgetWebBle = useCallback(
+    async (deviceId?: string) => {
+      await printerClient.forgetWebBle(deviceId);
+      setBleDeviceName(printerClient.getWebBleDeviceName());
+      setBleError(null);
+      setBleDetail(null);
       setWebBleTick((n) => n + 1);
-      showToast('Printer connected (Web Bluetooth)');
-      await pollPrinter();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Web Bluetooth connect failed');
-    }
-  }, [pollPrinter, showToast]);
+      await refreshRememberedBle();
+      showToast('Removed saved Bluetooth printer');
+    },
+    [refreshRememberedBle, showToast]
+  );
 
   const handleUseWebBle = useCallback(() => {
     printerClient.setChoice('webble');
     setTransportKind('webble');
     setWebBleTick((n) => n + 1);
+    void refreshRememberedBle();
     showToast('Transport: Web Bluetooth');
     void pollPrinter();
-  }, [pollPrinter, showToast]);
+  }, [pollPrinter, refreshRememberedBle, showToast]);
 
   const handleUseBridge = useCallback(() => {
     printerClient.setChoice('bridge', printer.bridgeUrl);
@@ -330,7 +583,9 @@ export function usePrinterAndQueue({
 
   const terminalHasAlert = unreadTerminalAlert || missingAssetsCount > 0;
   const queuedCount = useMemo(() => jobs.filter((j) => j.status === 'queued').length, [jobs]);
-  const printInProgress = cancellingPrint || reviewOpen;
+  const hasActiveJob = activeJob !== null;
+  const activeJobPaused = activeJob?.status === 'paused';
+  const printInProgress = cancellingPrint || reviewOpen || activeJob?.status === 'printing';
 
   return {
     logs,
@@ -340,7 +595,16 @@ export function usePrinterAndQueue({
     setPacketTelemetry,
     headWidths,
     jobs,
+    activeJob,
+    activeJobElapsedSec,
+    hasActiveJob,
+    activeJobPaused,
     createJobLogger,
+    updateJobStatus,
+    handlePauseResumeJob,
+    handleAbortJob,
+    handleAbortAndEditJob,
+    handleDismissActiveJob,
     handleDeleteJob,
     handleClearJobs,
     printer,
@@ -353,6 +617,14 @@ export function usePrinterAndQueue({
     handleSaveBridgeUrl,
     handleSaveThreshold,
     handleConnectWebBle,
+    handleReconnectWebBle,
+    handleDisconnectWebBle,
+    handleForgetWebBle,
+    blePhase,
+    bleDetail,
+    bleError,
+    bleDeviceName,
+    rememberedBleDevices,
     handleUseWebBle,
     handleUseBridge,
     handleOpenPrintReview,
