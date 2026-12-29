@@ -74,7 +74,8 @@ export function usePrintPreviewRenderer({
       const t0 = performance.now();
       try {
         const clampedCopyIdx = Math.min(previewCopyIdx, Math.max(0, copies - 1));
-        const targetWidthDots = scene.borderless && !splitEnabled ? MAX_WIDTH_DOTS : undefined;
+        const trimMargins = Boolean(scene.borderless && !splitEnabled);
+        const targetWidthDots = trimMargins ? MAX_WIDTH_DOTS : undefined;
         if (splitEnabled) {
           const { strips, contactSheet, downscaled: wasDownscaled } = await renderSplitStrips(
             scene,
@@ -117,7 +118,7 @@ export function usePrintPreviewRenderer({
             speed: scene.speed,
             commands: [
               { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(scene.density) },
-              { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(scene.speed) },
+              { name: 'Speed (10 FF C0 s)', hex: buildSpeedPacketHex(scene.speed) },
               { name: 'GS v 0 strip header', hex: buildGsV0HeaderHex(wBytes, hDots) },
             ],
             rasterHexHead: strips[0] ? formatHex(encodeGsV0(strips[0].canvas).bytes, 48) : '',
@@ -129,6 +130,7 @@ export function usePrintPreviewRenderer({
             serialNumber,
             targetWidthDots,
             maxWidthDots: MAX_WIDTH_DOTS,
+            trimMargins,
           });
           if (cancelled) return;
           const dataUrl = res.canvas.toDataURL('image/png');
@@ -159,7 +161,7 @@ export function usePrintPreviewRenderer({
             speed: scene.speed,
             commands: [
               { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(scene.density) },
-              { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(scene.speed) },
+              { name: 'Speed (10 FF C0 s)', hex: buildSpeedPacketHex(scene.speed) },
               { name: 'GS v 0 raster header', hex: buildGsV0HeaderHex(gs.widthBytes, gs.heightDots) },
             ],
             rasterHexHead: formatHex(gs.bytes, 48),
@@ -177,6 +179,7 @@ export function usePrintPreviewRenderer({
                 serialNumber,
                 targetWidthDots,
                 maxWidthDots: MAX_WIDTH_DOTS,
+                trimMargins,
               });
               if (cancelled) return;
               const copyUrl = copyRes.canvas.toDataURL('image/png');

@@ -47,6 +47,87 @@ export {
   canvasToBlob,
 };
 
+function findInkBounds(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[rowOff + x * 4] < 128) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return maxX >= minX && maxY >= minY ? { minX, minY, maxX, maxY } : null;
+}
+
+/**
+ * Crops `srcCanvas` strictly to `bounds` and resizes cleanly to `(dstW, dstH)` in pure 1-bit space.
+ * Uses exact 1:1 copy when dimensions match, nearest-neighbor when expanding, and ink-preserving OR-pooling
+ * when shrinking so edge rows/columns (0 and max-1) always remain flush with ink and 1px hairlines never vanish.
+ */
+function cropAndResampleExact(
+  srcCanvas: HTMLCanvasElement,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  dstW: number,
+  dstH: number
+): { canvas: HTMLCanvasElement; imgData: ImageData } {
+  const cropW = bounds.maxX - bounds.minX + 1;
+  const cropH = bounds.maxY - bounds.minY + 1;
+  const srcCtx = srcCanvas.getContext('2d')!;
+  const out = document.createElement('canvas');
+  out.width = dstW;
+  out.height = dstH;
+  const outCtx = out.getContext('2d')!;
+
+  if (dstW === cropW && dstH === cropH) {
+    const imgData = srcCtx.getImageData(bounds.minX, bounds.minY, cropW, cropH);
+    outCtx.putImageData(imgData, 0, 0);
+    return { canvas: out, imgData };
+  }
+
+  const srcData = srcCtx.getImageData(bounds.minX, bounds.minY, cropW, cropH).data;
+  const imgData = outCtx.createImageData(dstW, dstH);
+  const dstData = imgData.data;
+
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy0 = Math.floor((dy * cropH) / dstH);
+    const sy1 = cropH > dstH ? Math.max(sy0, Math.floor(((dy + 1) * cropH) / dstH) - 1) : sy0;
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx0 = Math.floor((dx * cropW) / dstW);
+      const sx1 = cropW > dstW ? Math.max(sx0, Math.floor(((dx + 1) * cropW) / dstW) - 1) : sx0;
+      let hasInk = false;
+      for (let sy = sy0; sy <= sy1 && !hasInk; sy++) {
+        const rowOff = sy * cropW * 4;
+        for (let sx = sx0; sx <= sx1; sx++) {
+          if (srcData[rowOff + sx * 4] < 128) {
+            hasInk = true;
+            break;
+          }
+        }
+      }
+      const v = hasInk ? 0 : 255;
+      const p = (dy * dstW + dx) * 4;
+      dstData[p] = v;
+      dstData[p + 1] = v;
+      dstData[p + 2] = v;
+      dstData[p + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(imgData, 0, 0);
+  return { canvas: out, imgData };
+}
+
 /**
  * Single authoritative label rasterizer for Text, Counter, Barcode/QR, Shape, Image, Markdown, and Vector SVG.
  * Renders at exact effScale = DOTS_PER_MM * scaleFactor (never upscales vector/text/SVG).
@@ -67,16 +148,50 @@ export async function renderScene(
     targetWidthDots?: number;
     /** Hard upper cap on output pixel width (uniformly shrinks if nominal width exceeds cap). */
     maxWidthDots?: number;
+    /** Crop outer empty white margins to ink bounding box (used in borderless edge-to-edge mode). */
+    trimMargins?: boolean;
   } = {}
 ): Promise<RenderResult> {
   const scaleFactor = options.scaleFactor ?? 0.5;
   const copyIndex = options.copyIndex ?? 0;
   const serialNumber = options.serialNumber ?? null;
   const isDraft = Boolean(options.isDraft);
-  const region = options.region;
+  let effectiveRegion = options.region;
   const skipInkLayer = Boolean(options.skipInkLayer);
   const baseScale = DOTS_PER_MM * scaleFactor;
   const warnings: Record<string, string[]> = {};
+
+  if (options.trimMargins && !effectiveRegion && !scene.nup?.enabled && scene.elements.length > 0) {
+    const probeScaleFactor = 1.0;
+    const probeScale = DOTS_PER_MM * probeScaleFactor;
+    const probe = await renderScene(scene, {
+      scaleFactor: probeScaleFactor,
+      copyIndex,
+      serialNumber,
+      isDraft: false,
+      skipInkLayer: true,
+      trimMargins: false,
+    });
+    const pw = probe.canvas.width;
+    const ph = probe.canvas.height;
+    const pCtx = probe.canvas.getContext('2d');
+    if (pCtx && pw > 4 && ph > 4) {
+      const pData = pCtx.getImageData(0, 0, pw, ph).data;
+      const bounds = findInkBounds(pData, pw, ph);
+      if (bounds && (bounds.minX > 0 || bounds.maxX < pw - 1 || bounds.minY > 0 || bounds.maxY < ph - 1)) {
+        const trimWMm = (bounds.maxX - bounds.minX + 1) / probeScale;
+        const trimHMm = (bounds.maxY - bounds.minY + 1) / probeScale;
+        if (trimWMm >= 0.25 && trimHMm >= 0.25) {
+          effectiveRegion = {
+            xMm: bounds.minX / probeScale,
+            yMm: bounds.minY / probeScale,
+            wMm: trimWMm,
+            hMm: trimHMm,
+          };
+        }
+      }
+    }
+  }
 
   const computeEffScale = (nomWMm: number): { effScale: number; fitFactor: number; exactWPx: number } => {
     const rawWPx = Math.max(16, Math.round(nomWMm * baseScale));
@@ -89,20 +204,21 @@ export async function renderScene(
     if (desiredWPx === rawWPx) {
       return { effScale: baseScale, fitFactor: 1, exactWPx: rawWPx };
     }
-    const fitFactor = desiredWPx / Math.max(1, nomWMm * baseScale);
+    const fitFactor = desiredWPx / Math.max(0.5, nomWMm * baseScale);
     return { effScale: baseScale * fitFactor, fitFactor, exactWPx: desiredWPx };
   };
 
   const renderSingleLabel = async (
     wMm: number,
     hMm: number,
-    overrideScale?: { effScale: number; fitFactor: number; exactWPx?: number }
-  ) => {
-    const outWMm = region ? region.wMm : wMm;
-    const outHMm = region ? region.hMm : hMm;
+    overrideScale?: { effScale: number; fitFactor: number; exactWPx?: number },
+    passIndex = 0
+  ): Promise<{ canvas: HTMLCanvasElement; fullImg: ImageData; histogram: number[] | undefined; fitFactor: number }> => {
+    const outWMm = effectiveRegion ? effectiveRegion.wMm : wMm;
+    const outHMm = effectiveRegion ? effectiveRegion.hMm : hMm;
     const { effScale, fitFactor, exactWPx } = overrideScale ?? computeEffScale(outWMm);
-    const offsetX = region ? region.xMm * effScale : 0;
-    const offsetY = region ? region.yMm * effScale : 0;
+    const offsetX = effectiveRegion ? effectiveRegion.xMm * effScale : 0;
+    const offsetY = effectiveRegion ? effectiveRegion.yMm * effScale : 0;
     const wPx = overrideScale?.exactWPx ?? exactWPx ?? Math.max(16, Math.round(outWMm * effScale));
     const hPx = Math.max(16, Math.round(outHMm * effScale));
     const canvas = document.createElement('canvas');
@@ -112,7 +228,7 @@ export async function renderScene(
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, wPx, hPx);
 
-    if (region) {
+    if (effectiveRegion) {
       ctx.save();
       ctx.translate(-offsetX, -offsetY);
     }
@@ -399,7 +515,7 @@ export async function renderScene(
       ctx.restore();
     }
 
-    if (region) {
+    if (effectiveRegion) {
       ctx.restore();
     }
 
@@ -407,6 +523,41 @@ export async function renderScene(
     const fullImg = ctx.getImageData(0, 0, wPx, hPx);
     ditherImageData(fullImg, 'threshold', scene.density, 0);
     ctx.putImageData(fullImg, 0, 0);
+
+    if (options.trimMargins && !options.region && !overrideScale) {
+      const remBounds = findInkBounds(fullImg.data, wPx, hPx);
+      if (
+        remBounds &&
+        (remBounds.minX > 0 || remBounds.maxX < wPx - 1 || remBounds.minY > 0 || remBounds.maxY < hPx - 1)
+      ) {
+        const curXMm = effectiveRegion ? effectiveRegion.xMm : 0;
+        const curYMm = effectiveRegion ? effectiveRegion.yMm : 0;
+        const cropW = remBounds.maxX - remBounds.minX + 1;
+        const cropH = remBounds.maxY - remBounds.minY + 1;
+        const refinedW = cropW / effScale;
+        const refinedH = cropH / effScale;
+        effectiveRegion = {
+          xMm: curXMm + remBounds.minX / effScale,
+          yMm: curYMm + remBounds.minY / effScale,
+          wMm: refinedW,
+          hMm: refinedH,
+        };
+        // Pass 2: crisp vector re-render inside the exact quantized ink bounds
+        if (passIndex === 0 && refinedW >= 0.25 && refinedH >= 0.25) {
+          return renderSingleLabel(wMm, hMm, undefined, 1);
+        }
+        // Final sub-pixel rounding crop: lock exact target width (e.g. 1648 dots) and guarantee 0 edge padding
+        const lockTargetW = Boolean(options.targetWidthDots && options.targetWidthDots > 0) ||
+          Boolean(options.maxWidthDots && options.maxWidthDots > 0 && cropW > wPx);
+        const dstW = lockTargetW ? wPx : cropW;
+        const dstH = remBounds.minX === 0 && remBounds.maxX === wPx - 1 && dstW === cropW
+          ? cropH
+          : Math.max(1, Math.round(cropH * (dstW / Math.max(1, cropW))));
+        const cropped = cropAndResampleExact(canvas, remBounds, dstW, dstH);
+        const newFitFactor = dstW / Math.max(0.5, refinedW * baseScale);
+        return { canvas: cropped.canvas, fullImg: cropped.imgData, histogram, fitFactor: newFitFactor };
+      }
+    }
 
     return { canvas, fullImg, histogram, fitFactor };
   };
@@ -428,7 +579,7 @@ export async function renderScene(
       effScale: sheetEffScale,
       fitFactor: sheetScaleInfo.fitFactor,
     });
-    const sheetCanvas = document.createElement('canvas');
+    let sheetCanvas = document.createElement('canvas');
     sheetCanvas.width = sheetScaleInfo.exactWPx;
     sheetCanvas.height = Math.max(16, Math.round(sheetHmm * sheetEffScale));
     const sCtx = sheetCanvas.getContext('2d')!;
@@ -457,6 +608,29 @@ export async function renderScene(
       }
     }
 
+    if (options.trimMargins && !options.region) {
+      const sheetData = sCtx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const sBounds = findInkBounds(sheetData.data, sheetCanvas.width, sheetCanvas.height);
+      if (
+        sBounds &&
+        (sBounds.minX > 0 ||
+          sBounds.maxX < sheetCanvas.width - 1 ||
+          sBounds.minY > 0 ||
+          sBounds.maxY < sheetCanvas.height - 1)
+      ) {
+        const cropW = sBounds.maxX - sBounds.minX + 1;
+        const cropH = sBounds.maxY - sBounds.minY + 1;
+        const lockTargetW = Boolean(options.targetWidthDots && options.targetWidthDots > 0) ||
+          Boolean(options.maxWidthDots && options.maxWidthDots > 0 && cropW > sheetCanvas.width);
+        const dstW = lockTargetW ? sheetCanvas.width : cropW;
+        const dstH =
+          sBounds.minX === 0 && sBounds.maxX === sheetCanvas.width - 1 && dstW === cropW
+            ? cropH
+            : Math.max(1, Math.round(cropH * (dstW / Math.max(1, cropW))));
+        sheetCanvas = cropAndResampleExact(sheetCanvas, sBounds, dstW, dstH).canvas;
+      }
+    }
+
     const emptyInk = () => {
       const c = document.createElement('canvas');
       c.width = 1;
@@ -467,15 +641,15 @@ export async function renderScene(
     return {
       canvas: sheetCanvas,
       inkCanvas: skipInkLayer ? emptyInk() : buildInkLayerFromMono(sheetCanvas),
-      widthDots: Math.round(sheetWmm * DOTS_PER_MM * sheetScaleInfo.fitFactor),
-      heightDots: Math.round(sheetHmm * DOTS_PER_MM * sheetScaleInfo.fitFactor),
+      widthDots: Math.round(sheetCanvas.width / Math.max(0.01, scaleFactor)),
+      heightDots: Math.round(sheetCanvas.height / Math.max(0.01, scaleFactor)),
       isContactSheet: false,
       histogram,
       warnings,
     };
   }
 
-  const { canvas, fullImg, histogram, fitFactor } = await renderSingleLabel(scene.label.w, scene.label.h);
+  const { canvas, fullImg, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
   const inkCanvas = skipInkLayer
     ? (() => {
         const c = document.createElement('canvas');
@@ -487,11 +661,12 @@ export async function renderScene(
   return {
     canvas,
     inkCanvas,
-    widthDots: Math.round((region ? region.wMm : scene.label.w) * DOTS_PER_MM * fitFactor),
-    heightDots: Math.round((region ? region.hMm : scene.label.h) * DOTS_PER_MM * fitFactor),
+    widthDots: Math.round(canvas.width / Math.max(0.01, scaleFactor)),
+    heightDots: Math.round(canvas.height / Math.max(0.01, scaleFactor)),
     isContactSheet: false,
     histogram,
     warnings,
+    trimmedRegionMm: effectiveRegion,
   };
 }
 

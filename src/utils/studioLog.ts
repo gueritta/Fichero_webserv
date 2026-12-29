@@ -41,7 +41,7 @@ export function buildDensityPacketHex(density: number): string {
 
 export function buildSpeedPacketHex(speed: number): string {
   const s = Math.max(1, Math.min(5, Math.round(speed)));
-  return formatHex([0x10, 0xff, 0x40, 0x00, s]);
+  return formatHex([0x10, 0xff, 0xc0, s]);
 }
 
 export function buildGsV0HeaderHex(wBytes: number, heightDots: number): string {

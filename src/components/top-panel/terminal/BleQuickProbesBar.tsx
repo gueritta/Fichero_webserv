@@ -1,6 +1,6 @@
 import React from 'react';
-import { ChevronDown, ChevronUp, Play } from 'lucide-react';
-import { QUICK_PROBES, type QuickProbeConfig } from '../../../constants/machineConfig';
+import { BookOpen, ChevronDown, ChevronUp, Play } from 'lucide-react';
+import { PROTOCOL_REFERENCE_URL, QUICK_PROBES, type QuickProbeConfig } from '../../../constants/machineConfig';
 
 export interface BleQuickProbesBarProps {
   connected: boolean;
@@ -42,9 +42,20 @@ export const BleQuickProbesBar: React.FC<BleQuickProbesBarProps> = ({
         ))}
       </div>
     ) : (
-      <span className="text-[10px] text-[#6d7584] truncate">
+      <span className="flex-1 min-w-0 text-[10px] text-[#6d7584] truncate">
         {QUICK_PROBES.length} one-tap probes ({connected ? 'live send' : 'offline preview'})
       </span>
     )}
+
+    <a
+      href={PROTOCOL_REFERENCE_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Protocol reference bookmark (${PROTOCOL_REFERENCE_URL} · local copy in docs/fichero-protocol-re/)`}
+      className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#252933] bg-[#14171f] hover:bg-[#1e222d] text-[10px] text-[#8e96a6] hover:text-[#e4e7ee] whitespace-nowrap transition-colors"
+    >
+      <BookOpen className="w-2.5 h-2.5 text-sky-400 shrink-0" />
+      <span className="hidden sm:inline">6181 Spec</span>
+    </a>
   </div>
 );

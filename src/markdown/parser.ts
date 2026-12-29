@@ -488,7 +488,7 @@ Concise hardware notes for **57 mm & 210 mm thermal label rolls**. Supports *ita
 | Command | Bytes | Purpose |
 | :--- | :---: | ---: |
 | Density | \`10 FF 10 00 <d>\` | Burn level |
-| Speed | \`10 FF 40\` | Feed rate |
+| Speed | \`10 FF C0 <s>\` | Feed rate |
 | Battery | \`10 FF 50 F1\` | Charge % |
 
 \`\`\`txt

@@ -344,7 +344,7 @@ export interface LabelScene {
   borderless?: boolean;
   dither: DitherMode;
   density: number; // 1..10 (10 FF 10 00 <d>)
-  speed: number; // 1..5 (10 FF 40)
+  speed: number; // 1..5 (10 FF C0 <s>)
   nup: NupConfig;
   elements: SceneElement[];
 }
@@ -426,6 +426,7 @@ export interface RenderResult {
   tiles?: RenderedTile[];
   histogram?: number[]; // 256 bins for currently selected image (raw before curve)
   warnings?: Record<string, string[]>; // elementId -> thermal safety warnings
+  trimmedRegionMm?: { xMm: number; yMm: number; wMm: number; hMm: number };
 }
 
 export type LeftTab = 'add' | 'label' | 'catalogue' | 'snippets' | 'history' | 'queue';

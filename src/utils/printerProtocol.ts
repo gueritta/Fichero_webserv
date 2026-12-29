@@ -2,6 +2,8 @@
  * Thermal printer protocol subsets for BOTH Write (TX command constructor)
  * and Read (RX response translation + fuzzy fallback across other subsets).
  *
+ * Reference spec: https://github.com/gueritta/fichero-protocol-re
+ * Local archive:  docs/fichero-protocol-re/PRINTER-COMMAND-DICTIONARY.md
  * Works completely offline inside both the desktop browser and Android WebView APK.
  */
 
@@ -205,9 +207,9 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     category: 'Configuration',
     status: 'verified',
     patternHex: '10 FF 10 03 <type>',
-    description: 'Selects label-gap sensing vs continuous thermal roll mode.',
+    description: 'Selects media mode (Fichero6181.java: 01 label, 02 tag, 03 folder, 04 tattoo).',
     expectedReply: 'Silent or ACK inside session.',
-    tags: ['paper', 'media', 'label', 'gap', 'continuous', 'roll', 'blackmark'],
+    tags: ['paper', 'media', 'label', 'gap', 'continuous', 'roll', 'blackmark', 'tag', 'folder', 'tattoo'],
     needsEnvelope: true,
     params: [
       {
@@ -217,8 +219,10 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
         defaultValue: 0x01,
         options: [
           { value: 0x00, label: '00 — Continuous roll' },
-          { value: 0x01, label: '01 — Gap / die-cut label' },
-          { value: 0x02, label: '02 — Black-mark paper' },
+          { value: 0x01, label: '01 — Label (6181 default)' },
+          { value: 0x02, label: '02 — Tag / Black-mark' },
+          { value: 0x03, label: '03 — Folder' },
+          { value: 0x04, label: '04 — Tattoo' },
         ],
       },
     ],
@@ -234,11 +238,11 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     category: 'Configuration',
     status: 'verified',
     patternHex: '10 FF 10 00 <level>',
-    description: 'Adjusts thermal head burn darkness / energy level.',
-    expectedReply: 'Silent or 0xAA / OK.',
+    description: 'Adjusts thermal head burn darkness register (6181 accepts 0–5 and replies OK; 6–8 return ER).',
+    expectedReply: '"OK" on 0–5, "ER" if out of range.',
     tags: ['density', 'darkness', 'burn', 'heat', 'concentration'],
     params: [
-      { id: 'level', label: 'Density', type: 'u8', defaultValue: 3, min: 0, max: 10, helper: 'Typical AiYin range 0–5 (some firmware 1–10)' },
+      { id: 'level', label: 'Density', type: 'u8', defaultValue: 3, min: 0, max: 10, helper: 'Hardware register accepts 0–5 (UI 1–10 scales proportionally)' },
     ],
     segments: [
       { kind: 'fixed', bytes: [0x10, 0xff, 0x10, 0x00] },
@@ -251,15 +255,15 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     family: 'fichero',
     category: 'Configuration',
     status: 'verified',
-    patternHex: '10 FF 40 <speed>',
-    description: 'Sets thermal feed speed register (lower is darker/slower on some firmwares).',
-    expectedReply: 'Silent or status byte.',
-    tags: ['speed', 'rate', 'feedrate', 'slow', 'fast'],
+    patternHex: '10 FF C0 <speed>',
+    description: 'Sets thermal feed speed register (verified live on FICHERO_6181; note 10 FF 40 is status query).',
+    expectedReply: '00 FF (ACK).',
+    tags: ['speed', 'rate', 'feedrate', 'slow', 'fast', 'c0'],
     params: [
-      { id: 'speed', label: 'Speed', type: 'u8', defaultValue: 3, min: 0, max: 5, helper: 'Typical range 1–5' },
+      { id: 'speed', label: 'Speed', type: 'u8', defaultValue: 3, min: 0, max: 5, helper: 'Typical range 1–5; live-verified 10 FF C0 03 → 00 FF' },
     ],
     segments: [
-      { kind: 'fixed', bytes: [0x10, 0xff, 0x40] },
+      { kind: 'fixed', bytes: [0x10, 0xff, 0xc0] },
       { kind: 'param', paramId: 'speed' },
     ],
   },
@@ -338,13 +342,84 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     name: 'Query Status / Flags (40)',
     family: 'fichero',
     category: 'Status & Info',
-    status: 'experimental',
+    status: 'verified',
     patternHex: '10 FF 40',
-    description: 'Reads 1-byte status flags on AiYin/Luck variants (paper, lid, overheat, battery).',
-    expectedReply: '1 byte bitmask (or FB xx status frame).',
-    tags: ['status', 'flags', 'cover', 'lid', 'overheat', 'paper', 'query'],
+    description: 'Reads 1-byte fault/status bitfield (00=idle, 02=cover, 04=paper, 08=battery, 10/40=overheat).',
+    expectedReply: '1 byte bitmask (e.g. 0x00 = ready).',
+    tags: ['status', 'flags', 'cover', 'lid', 'overheat', 'paper', 'query', '40'],
     params: [],
     segments: [{ kind: 'fixed', bytes: [0x10, 0xff, 0x40] }],
+  },
+  {
+    id: 'fichero-query-info-70',
+    name: 'Query Extended Info (70)',
+    family: 'fichero',
+    category: 'Status & Info',
+    status: 'verified',
+    patternHex: '10 FF 70',
+    description: 'Returns pipe-delimited device identity (model|ble-mac|classic-mac|fw|sn|battery%|20).',
+    expectedReply: 'ASCII e.g. "FICHERO_6181|...|V3.0.0_YC|<sn>|<batt>|20".',
+    notes: 'The 7th field stays "20" across density changes and is NOT the density register.',
+    tags: ['info', 'identity', 'mac', 'model', 'serial', 'battery', '70', 'pipe'],
+    params: [],
+    segments: [{ kind: 'fixed', bytes: [0x10, 0xff, 0x70] }],
+  },
+  {
+    id: 'fichero-query-density',
+    name: 'Query Density Register (11)',
+    family: 'fichero',
+    category: 'Status & Info',
+    status: 'verified',
+    patternHex: '10 FF 11',
+    description: 'Reads current hardware thermal density register (0–5) from FICHERO_6181.',
+    expectedReply: '4 bytes: <d> 0F 00 FF (first byte is density register 0–5).',
+    tags: ['density', 'query', 'get', 'register', '11'],
+    params: [],
+    segments: [{ kind: 'fixed', bytes: [0x10, 0xff, 0x11] }],
+  },
+  {
+    id: 'fichero-query-shuttime',
+    name: 'Query Auto Shut-Time (13)',
+    family: 'fichero',
+    category: 'Status & Info',
+    status: 'verified',
+    patternHex: '10 FF 13',
+    description: 'Reads configured idle auto power-off timeout in minutes.',
+    expectedReply: '2 bytes big-endian minutes (e.g. 00 14 = 20 min).',
+    tags: ['shut', 'sleep', 'timeout', 'power', 'minutes', '13', 'query'],
+    params: [],
+    segments: [{ kind: 'fixed', bytes: [0x10, 0xff, 0x13] }],
+  },
+  {
+    id: 'fichero-recovery',
+    name: 'Fault Recovery (04)',
+    family: 'fichero',
+    category: 'Session',
+    status: 'verified',
+    patternHex: '10 FF 04',
+    description: 'Clears recoverable fault/error latch (setRecoveryLuck; live-verified on FICHERO_6181).',
+    expectedReply: 'ASCII "OK".',
+    tags: ['recover', 'recovery', 'reset', 'clear', 'fault', 'error', '04'],
+    params: [],
+    segments: [{ kind: 'fixed', bytes: [0x10, 0xff, 0x04] }],
+  },
+  {
+    id: 'fichero-diag-challenge',
+    name: 'Diagnostic Challenge (FF nn)',
+    family: 'fichero',
+    category: 'Probe / Alt',
+    status: 'verified',
+    patternHex: '10 FF FF <nn>',
+    description: 'Firmware liveness nibble challenge (replies ((hi|lo)<<4) | (hi&lo); live-verified on 6181).',
+    expectedReply: '1 byte (e.g. 0F→F0, 55→55, AA→AA).',
+    tags: ['diag', 'challenge', 'probe', 'nibble', 'test', 'ffff'],
+    params: [
+      { id: 'nn', label: 'Challenge byte', type: 'u8', defaultValue: 0x0f, min: 0, max: 255, helper: 'Try 0F (expect F0), 55 (expect 55), AA (expect AA)' },
+    ],
+    segments: [
+      { kind: 'fixed', bytes: [0x10, 0xff, 0xff] },
+      { kind: 'param', paramId: 'nn' },
+    ],
   },
   {
     id: 'fichero-query-20-ext',
@@ -353,9 +428,9 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     category: 'Probe / Alt',
     status: 'experimental',
     patternHex: '10 FF 20 <subcmd>',
-    description: 'Probes sub-registers under AiYin info command 10 FF 20 (F0–FF).',
+    description: 'Probes sub-registers under AiYin info command 10 FF 20 (note: A0 speed-get has no reply on 6181).',
     expectedReply: 'ASCII string or raw bytes if supported.',
-    tags: ['probe', 'info', '20', 'register', 'query', 'f3', 'f4', 'f5'],
+    tags: ['probe', 'info', '20', 'register', 'query', 'f3', 'f4', 'f5', 'a0'],
     params: [
       {
         id: 'subcmd',
@@ -366,6 +441,7 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
           { value: 0xf0, label: 'F0 — Model' },
           { value: 0xf1, label: 'F1 — Firmware' },
           { value: 0xf2, label: 'F2 — Serial' },
+          { value: 0xa0, label: 'A0 — Speed get (silent on 6181)' },
           { value: 0xf3, label: 'F3 — Probe' },
           { value: 0xf4, label: 'F4 — Probe' },
           { value: 0xf5, label: 'F5 — Probe' },
@@ -421,14 +497,14 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
   },
   {
     id: 'escpos-reverse-dots',
-    name: 'Reverse Feed (ESC K n)',
+    name: 'Reverse Feed / Rewind (ESC K n)',
     family: 'escpos',
     category: 'Motion / Feed',
-    status: 'experimental',
+    status: 'verified',
     patternHex: '1B 4B <dots>',
-    description: 'Standard ESC/POS reverse paper feed by n dots. Many AiYin/Fichero printers lack hardware backfeed.',
-    expectedReply: 'No motion, silent ignore, or FF 10 discard frame if unsupported.',
-    tags: ['retract', 'reverse', 'backfeed', 'spool', 'esck', 'backward', 'pull', 'motor'],
+    description: 'Verified on FICHERO_6181: retracts paper backward by n dots (~8 dots/mm; 255 dots ≈ 32 mm). Session envelope required.',
+    expectedReply: 'Motor rewinds paper inside envelope (00×12 → 10 FF FE 01 → 1B 4B n → 10 FF FE 45). 10 FF 81 / 1F 11 are no-ops.',
+    tags: ['retract', 'reverse', 'rewind', 'backfeed', 'spool', 'esck', 'backward', 'pull', 'motor'],
     needsEnvelope: true,
     params: [
       { id: 'dots', label: 'Distance', type: 'u8', defaultValue: 40, min: 1, max: 255, unit: 'dots', convertToMm: true },
@@ -481,10 +557,10 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
     name: 'Form Feed to Gap (GS FF)',
     family: 'escpos',
     category: 'Cutter / Gap',
-    status: 'verified',
+    status: 'alt-device',
     patternHex: '1D 0C',
-    description: 'Feeds forward to the next label gap or black mark sensor trigger.',
-    expectedReply: 'Advances until gap detected, or stops after timeout.',
+    description: 'Feeds forward to next gap on D11s/label units (FICHERO_6181 uses ESC J 1B 4A 50 instead).',
+    expectedReply: 'Advances until gap detected on label units.',
     tags: ['gap', 'label', 'formfeed', 'align', 'calibrate', '1d0c', 'feed'],
     needsEnvelope: true,
     params: [],
@@ -1303,8 +1379,20 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
       }
     }
 
-    if (lastTxBytes && lastTxBytes.length === 4 && lastTxBytes[0] === 0x10 && lastTxBytes[1] === 0xff) {
-      if (lastTxBytes[2] === 0x50 && lastTxBytes[3] === 0xf1 && arr.length >= 2) {
+    // Unambiguous density-get response shape: <d> 0F 00 FF
+    if (arr.length === 4 && arr[1] === 0x0f && arr[2] === 0x00 && arr[3] === 0xff) {
+      return {
+        known: true,
+        headline: `Density register: ${arr[0]} (0–5)`,
+        detail: `Raw 10 FF 11 reply (${formatHex(arr)})`,
+        family: 'fichero',
+        tone: 'ok',
+      };
+    }
+
+    if (lastTxBytes && lastTxBytes.length >= 3 && lastTxBytes[0] === 0x10 && lastTxBytes[1] === 0xff) {
+      const sub = lastTxBytes[2];
+      if (sub === 0x50 && lastTxBytes[3] === 0xf1 && arr.length >= 2) {
         const val = (arr[0] << 8) | arr[1];
         const hint = val <= 100 ? `${val}% battery` : `${val} mV (≈ ${(val / 1000).toFixed(2)} V)`;
         return {
@@ -1315,7 +1403,7 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
           tone: 'ok',
         };
       }
-      if (lastTxBytes[2] === 0x20 && isMostlyPrintableAscii(arr)) {
+      if (sub === 0x20 && isMostlyPrintableAscii(arr)) {
         const label =
           lastTxBytes[3] === 0xf0 ? 'Model' :
           lastTxBytes[3] === 0xf1 ? 'Firmware' :
@@ -1325,6 +1413,80 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
           headline: `${label}: "${formatAsciiPreview(arr).replace(/\\r|\\n/g, '').trim()}"`,
           family: 'fichero',
           tone: 'ok',
+        };
+      }
+      if (sub === 0x70 && isMostlyPrintableAscii(arr)) {
+        const rawText = formatAsciiPreview(arr).replace(/\\r|\\n/g, '').trim();
+        const parts = rawText.split('|');
+        const summary =
+          parts.length >= 6
+            ? `${parts[0]} · FW ${parts[3]} · SN ${parts[4]} · Batt ${parts[5]}%`
+            : rawText;
+        return {
+          known: true,
+          headline: `Info (70): ${summary}`,
+          detail: `BLE ${parts[1] ?? '—'} · Classic ${parts[2] ?? '—'} · Raw: "${rawText}"`,
+          family: 'fichero',
+          tone: 'ok',
+        };
+      }
+      if (sub === 0x11 && arr.length >= 1) {
+        return {
+          known: true,
+          headline: `Density register: ${arr[0]} (0–5)`,
+          detail: `Raw 10 FF 11 reply (${formatHex(arr)})`,
+          family: 'fichero',
+          tone: 'ok',
+        };
+      }
+      if (sub === 0x13 && arr.length >= 2) {
+        const mins = (arr[0] << 8) | arr[1];
+        return {
+          known: true,
+          headline: `Auto shut-off: ${mins} min`,
+          detail: `Raw 16-bit BE (${formatHex(arr.slice(0, 2))})`,
+          family: 'fichero',
+          tone: 'ok',
+        };
+      }
+      if (sub === 0x40 && lastTxBytes.length === 3 && arr.length >= 1) {
+        const b = arr[0];
+        const faults = decodeBits(b, [
+          [0x02, 'Cover open'],
+          [0x04, 'Paper out'],
+          [0x08, 'Low battery'],
+          [0x10, 'Overheat'],
+          [0x40, 'Thermal warn'],
+        ]);
+        return {
+          known: true,
+          headline: faults.length ? `Status (10 FF 40): ${faults.join(', ')}` : 'Status (10 FF 40): Ready / idle (0x00)',
+          detail: `Bitmask 0x${b.toString(16).toUpperCase().padStart(2, '0')} (${formatHex(arr)})`,
+          family: 'fichero',
+          tone: faults.length ? 'warn' : 'ok',
+        };
+      }
+      if (sub === 0xc0 && arr.length >= 2 && arr[0] === 0x00 && arr[1] === 0xff) {
+        return {
+          known: true,
+          headline: 'Speed ACK — Accepted (00 FF)',
+          detail: 'Reply to 10 FF C0 speed register write.',
+          family: 'fichero',
+          tone: 'ok',
+        };
+      }
+      if (sub === 0xff && lastTxBytes.length >= 4 && arr.length >= 1) {
+        const nn = lastTxBytes[3] & 0xff;
+        const hi = nn >> 4;
+        const lo = nn & 0x0f;
+        const expected = ((hi | lo) << 4) | (hi & lo);
+        const matches = arr[0] === expected;
+        return {
+          known: true,
+          headline: `Diagnostic challenge reply: 0x${arr[0].toString(16).toUpperCase().padStart(2, '0')}${matches ? ' (verified)' : ''}`,
+          detail: `Sent 0x${nn.toString(16).toUpperCase().padStart(2, '0')}, expected 0x${expected.toString(16).toUpperCase().padStart(2, '0')}`,
+          family: 'fichero',
+          tone: matches ? 'ok' : 'warn',
         };
       }
     }
@@ -1375,7 +1537,7 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
       return {
         known: true,
         headline: 'Printer error: Discarding data (FF 10)',
-        detail: 'Command rejected or RX buffer aborted (common on unsupported ESC K or missing envelope).',
+        detail: 'RX buffer overrun or rejected stream (common on missing envelope or oversized packet).',
         family: 'fichero',
         tone: 'error',
       };
@@ -1383,18 +1545,26 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
 
     if (arr[0] === 0xff && arr.length >= 2) {
       const code = arr[1];
+      if (code === 0x00) {
+        return {
+          known: true,
+          headline: 'Status OK — No upload fault (FF 00)',
+          detail: 'AiYinUploadErrorCode treats FF 00 as non-error (only FF nn with n != 0 is a fault).',
+          family: 'fichero',
+          tone: 'ok',
+        };
+      }
+      // AiYinUploadErrorCode first-set-bit precedence: 01->Overheat, 02->Cover, 04->Paper, 08->Battery
       const meaning =
-        code === 0x00 ? 'General failure / unknown command' :
-        code === 0x01 ? 'Paper out' :
-        code === 0x02 ? 'Cover open' :
-        code === 0x03 ? 'Overheat' :
-        code === 0x04 ? 'Low battery' :
-        code === 0x08 ? 'Head / cutter fault' :
-        `Vendor error code 0x${code.toString(16).toUpperCase().padStart(2, '0')}`;
+        (code & 0x01) !== 0 ? 'Overheat (bit 0)' :
+        (code & 0x02) !== 0 ? 'Cover open (bit 1)' :
+        (code & 0x04) !== 0 ? 'Paper out (bit 2)' :
+        (code & 0x08) !== 0 ? 'Low battery (bit 3)' :
+        `Vendor fault code 0x${code.toString(16).toUpperCase().padStart(2, '0')}`;
       return {
         known: true,
         headline: `Printer error: ${meaning}`,
-        detail: `Raw FF error frame (${formatHex(arr)})`,
+        detail: `Raw FF fault frame (${formatHex(arr)})`,
         family: 'fichero',
         tone: 'error',
       };
@@ -1403,6 +1573,9 @@ const RX_DECODERS: Record<ProtocolFamily, SubsetRxDecoder> = {
     const ascii = formatAsciiPreview(arr).replace(/\\r|\\n/g, '').trim();
     if (ascii === 'OK') {
       return { known: true, headline: 'ACK — "OK"', family: 'fichero', tone: 'ok' };
+    }
+    if (ascii === 'ER') {
+      return { known: true, headline: 'Error — "ER" (out of range / rejected)', family: 'fichero', tone: 'error' };
     }
     return null;
   },
@@ -1675,6 +1848,9 @@ interface RxPattern {
 const KNOWN_RX_PATTERNS: readonly RxPattern[] = [
   { title: 'Job Complete ACK', family: 'fichero', patternHex: 'AA', bytes: [0xaa], reason: 'Session stop acknowledged' },
   { title: 'ASCII OK ACK', family: 'fichero', patternHex: '4F 4B', bytes: [0x4f, 0x4b], reason: 'Text "OK" completion reply' },
+  { title: 'Speed Set ACK', family: 'fichero', patternHex: '00 FF', bytes: [0x00, 0xff], reason: 'Reply to 10 FF C0 speed write' },
+  { title: 'Upload Status OK', family: 'fichero', patternHex: 'FF 00', bytes: [0xff, 0x00], reason: 'AiYinUploadErrorCode non-error status' },
+  { title: 'Density Register Reply', family: 'fichero', patternHex: '<d> 0F 00 FF', bytes: [0x03, 0x0f, 0x00, 0xff], reason: 'Reply to 10 FF 11 density query' },
   { title: 'Discard / Reject Error', family: 'fichero', patternHex: 'FF 10', bytes: [0xff, 0x10], reason: 'Printer discarding incoming stream' },
   { title: 'Status Frame (FB)', family: 'fichero', patternHex: 'FB <flags>', bytes: [0xfb, 0x00], reason: 'Interleaved AiYin status frame' },
   { title: 'Flow-Control Credit', family: 'fichero', patternHex: '01 <credit>', bytes: [0x01, 0x03], reason: 'FF03 BLE packet credit grant' },

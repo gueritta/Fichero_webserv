@@ -195,7 +195,7 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
           </label>
           <label
             className="flex items-center justify-between text-[#d5d9e2] cursor-pointer"
-            title="Stretch print output edge-to-edge across the full 1648-dot (206 B/row · 216 mm) print head with zero margin padding"
+            title="Trim outer white margins and stretch artwork edge-to-edge across the full 1648-dot (206 B/row) print head"
           >
             <span>Borderless ({MAX_WIDTH_DOTS}d · {MAX_WIDTH_BYTES} B)</span>
             <input
@@ -213,6 +213,11 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
               className="accent-[#e85d2a]"
             />
           </label>
+          {scene.borderless && (
+            <p className="text-[10px] text-[#8e96a6] leading-snug">
+              Trims outer white margins &amp; fills all 1648 dots (~206.2 mm max physical head width).
+            </p>
+          )}
         </div>
       </div>
 

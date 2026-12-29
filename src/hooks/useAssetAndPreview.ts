@@ -136,13 +136,14 @@ export function useAssetAndPreview({
     () => ({
       label: scene.label,
       bleed: false,
+      borderless: scene.borderless,
       dither: scene.dither,
       density: scene.density,
       speed: scene.speed,
       nup: scene.nup,
       elements: scene.elements,
     }),
-    [scene.label, scene.dither, scene.density, scene.speed, scene.nup, scene.elements]
+    [scene.label, scene.borderless, scene.dither, scene.density, scene.speed, scene.nup, scene.elements]
   );
 
   // FR-16 Two-tier progressive 1-bit preview pipeline driven by workspace previewQuality:
@@ -261,7 +262,7 @@ export function useAssetAndPreview({
           speed: renderSceneInput.speed,
           commands: [
             { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(renderSceneInput.density) },
-            { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(renderSceneInput.speed) },
+            { name: 'Speed (10 FF C0 s)', hex: buildSpeedPacketHex(renderSceneInput.speed) },
             { name: 'GS v 0 header (full-res)', hex: buildGsV0HeaderHex(wBytes, printNativeH) },
           ],
           rasterHexHead: formatHex(gsEst.bytes, 48),

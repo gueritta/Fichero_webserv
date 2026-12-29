@@ -26,6 +26,7 @@ export interface PrintReviewPreviewPaneProps {
   stripPreviews: SplitStripPreview[];
   copyPreviewUrls: Record<number, string>;
   labelSizeMm: { w: number; h: number };
+  renderedDots?: { w: number; h: number };
   counterEl: CounterElement | null;
   copies: number;
   previewCopyIdx: number;
@@ -41,6 +42,7 @@ export const PrintReviewPreviewPane: React.FC<PrintReviewPreviewPaneProps> = ({
   stripPreviews,
   copyPreviewUrls,
   labelSizeMm,
+  renderedDots,
   counterEl,
   copies,
   previewCopyIdx,
@@ -64,6 +66,10 @@ export const PrintReviewPreviewPane: React.FC<PrintReviewPreviewPaneProps> = ({
       }));
     }
 
+    const dimsSuffix = renderedDots
+      ? `${labelSizeMm.w} × ${labelSizeMm.h} mm · ${renderedDots.w}×${renderedDots.h} dots`
+      : `${labelSizeMm.w} × ${labelSizeMm.h} mm`;
+
     if (copies > 1) {
       const visibleCount = Math.min(copies, MAX_RENDERED_COPY_CARDS);
       const items: PreviewPageItem[] = [];
@@ -74,8 +80,8 @@ export const PrintReviewPreviewPane: React.FC<PrintReviewPreviewPaneProps> = ({
           label: `Page ${i + 1} of ${copies}`,
           shortLabel: `${i + 1}`,
           sublabel: counterText
-            ? `${counterText} · ${labelSizeMm.w} × ${labelSizeMm.h} mm`
-            : `${labelSizeMm.w} × ${labelSizeMm.h} mm`,
+            ? `${counterText} · ${dimsSuffix}`
+            : dimsSuffix,
           imageUrl: copyPreviewUrls[i] || previewDataUrl,
           copyIndex: i,
         });
@@ -88,7 +94,7 @@ export const PrintReviewPreviewPane: React.FC<PrintReviewPreviewPaneProps> = ({
         key: 'single',
         label: 'Full Page Preview',
         shortLabel: '1',
-        sublabel: `${labelSizeMm.w} × ${labelSizeMm.h} mm`,
+        sublabel: dimsSuffix,
         imageUrl: previewDataUrl,
       },
     ];
@@ -102,6 +108,7 @@ export const PrintReviewPreviewPane: React.FC<PrintReviewPreviewPaneProps> = ({
     previewDataUrl,
     labelSizeMm.w,
     labelSizeMm.h,
+    renderedDots,
   ]);
 
   // Reset to first printable page when toggling mode or split count

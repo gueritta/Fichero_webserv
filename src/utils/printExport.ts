@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import {
   DOTS_PER_MM,
+  MAX_BORDERLESS_MM,
   MAX_WIDTH_BYTES,
   MAX_WIDTH_DOTS,
   type DitherMode,
@@ -122,6 +123,7 @@ export async function exportPrintToPdf(ctx: PrintExportContext): Promise<void> {
     dims,
     hasCounter,
     exportDpi = PDF_EXPORT_DPI,
+    maxHeadWidthDots,
     onLogJob,
     onToast,
   } = ctx;
@@ -180,6 +182,14 @@ export async function exportPrintToPdf(ctx: PrintExportContext): Promise<void> {
   }
 
   const pdfRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+  const isBorderless = Boolean(scene.borderless);
+  const headLimitDots = Math.min(
+    MAX_WIDTH_DOTS,
+    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS
+  );
+  const pdfTargetWidthDots = isBorderless
+    ? Math.max(headLimitDots, Math.round(headLimitDots * pdfRes.scaleFactor))
+    : undefined;
 
   if (hasCounter && copies > 1) {
     const pages: Array<{
@@ -194,13 +204,36 @@ export async function exportPrintToPdf(ctx: PrintExportContext): Promise<void> {
         copyIndex: i,
         serialNumber: printer.serial,
         skipInkLayer: true,
+        targetWidthDots: pdfTargetWidthDots,
+        trimMargins: isBorderless,
       });
+      const pageWMm = isBorderless ? MAX_BORDERLESS_MM : scene.label.w;
+      const pageHMm = isBorderless
+        ? Math.max(5, Number((pageWMm * (res.canvas.height / Math.max(1, res.canvas.width))).toFixed(2)))
+        : scene.label.h;
+      const trim = res.trimmedRegionMm;
       pages.push({
         canvas: res.canvas,
-        widthMm: scene.label.w,
-        heightMm: scene.label.h,
-        addTextLayer: (doc) =>
-          addPdfTextLayerForScene(doc, scene, scene.label.w, scene.label.h, i, printer.serial),
+        widthMm: pageWMm,
+        heightMm: pageHMm,
+        addTextLayer: (doc) => {
+          if (isBorderless && trim && !scene.nup.enabled) {
+            const scaleX = pageWMm / Math.max(0.2, trim.wMm);
+            const scaleY = pageHMm / Math.max(0.2, trim.hMm);
+            addPdfTextLayer(doc, scene, {
+              copyIndex: i,
+              serialNumber: printer.serial,
+              offsetXMm: -trim.xMm * scaleX,
+              offsetYMm: -trim.yMm * scaleY,
+              scaleX,
+              scaleY,
+              clipWidthMm: pageWMm,
+              clipHeightMm: pageHMm,
+            });
+            return;
+          }
+          addPdfTextLayerForScene(doc, scene, pageWMm, pageHMm, i, printer.serial);
+        },
       });
     }
     exportPagesToPdf(pages, buildBatchPdfFilename(copies));
@@ -224,25 +257,48 @@ export async function exportPrintToPdf(ctx: PrintExportContext): Promise<void> {
     copyIndex: previewCopyIdx,
     serialNumber: printer.serial,
     skipInkLayer: true,
+    targetWidthDots: pdfTargetWidthDots,
+    trimMargins: isBorderless,
   });
+  const pageWMm = isBorderless ? MAX_BORDERLESS_MM : scene.label.w;
+  const pageHMm = isBorderless
+    ? Math.max(5, Number((pageWMm * (fullRes.canvas.height / Math.max(1, fullRes.canvas.width))).toFixed(2)))
+    : scene.label.h;
+  const trim = fullRes.trimmedRegionMm;
   exportPagesToPdf(
     [
       {
         canvas: fullRes.canvas,
-        widthMm: scene.label.w,
-        heightMm: scene.label.h,
-        addTextLayer: (doc) =>
+        widthMm: pageWMm,
+        heightMm: pageHMm,
+        addTextLayer: (doc) => {
+          if (isBorderless && trim && !scene.nup.enabled) {
+            const scaleX = pageWMm / Math.max(0.2, trim.wMm);
+            const scaleY = pageHMm / Math.max(0.2, trim.hMm);
+            addPdfTextLayer(doc, scene, {
+              copyIndex: previewCopyIdx,
+              serialNumber: printer.serial,
+              offsetXMm: -trim.xMm * scaleX,
+              offsetYMm: -trim.yMm * scaleY,
+              scaleX,
+              scaleY,
+              clipWidthMm: pageWMm,
+              clipHeightMm: pageHMm,
+            });
+            return;
+          }
           addPdfTextLayerForScene(
             doc,
             scene,
-            scene.label.w,
-            scene.label.h,
+            pageWMm,
+            pageHMm,
             previewCopyIdx,
             printer.serial
-          ),
+          );
+        },
       },
     ],
-    buildSinglePdfFilename(scene.label.w, scene.label.h)
+    buildSinglePdfFilename(Math.round(pageWMm), Math.round(pageHMm))
   );
   const resNote = `${fullRes.canvas.width}×${fullRes.canvas.height} px · ${pdfRes.effectiveDpi} DPI`;
   onLogJob({
@@ -270,6 +326,7 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
     dims,
     hasCounter,
     exportDpi = PDF_EXPORT_DPI,
+    maxHeadWidthDots,
     onLogJob,
     onToast,
   } = ctx;
@@ -304,6 +361,14 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
   }
 
   const pngRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+  const headLimitDots = Math.min(
+    MAX_WIDTH_DOTS,
+    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS
+  );
+  const pngTargetWidthDots = scene.borderless
+    ? Math.max(headLimitDots, Math.round(headLimitDots * pngRes.scaleFactor))
+    : undefined;
+  const pngMaxWidthDots = pngRes.scaleFactor <= 1.05 ? headLimitDots : undefined;
 
   if (hasCounter && copies > 1) {
     const zip = new JSZip();
@@ -315,6 +380,9 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
         copyIndex: i,
         serialNumber: printer.serial,
         skipInkLayer: true,
+        targetWidthDots: pngTargetWidthDots,
+        maxWidthDots: pngMaxWidthDots,
+        trimMargins: Boolean(scene.borderless),
       });
       if (i === 0) {
         sampleW = res.canvas.width;
@@ -342,6 +410,9 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
     copyIndex: previewCopyIdx,
     serialNumber: printer.serial,
     skipInkLayer: true,
+    targetWidthDots: pngTargetWidthDots,
+    maxWidthDots: pngMaxWidthDots,
+    trimMargins: Boolean(scene.borderless),
   });
   const blob = await canvasToBlob(fullRes.canvas);
   downloadBlob(
@@ -372,6 +443,7 @@ export async function exportPrintToGsV0(ctx: PrintExportContext): Promise<void> 
     nativeCanvas,
     dims,
     exportDpi = PDF_EXPORT_DPI,
+    maxHeadWidthDots,
     onLogJob,
     onToast,
   } = ctx;
@@ -405,11 +477,22 @@ export async function exportPrintToGsV0(ctx: PrintExportContext): Promise<void> 
   }
 
   const gsRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+  const headLimitDots = Math.min(
+    MAX_WIDTH_DOTS,
+    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS
+  );
+  const gsTargetWidthDots = scene.borderless
+    ? Math.max(headLimitDots, Math.round(headLimitDots * gsRes.scaleFactor))
+    : undefined;
+  const gsMaxWidthDots = gsRes.scaleFactor <= 1.05 ? headLimitDots : undefined;
   const fullRes = await renderScene(scene, {
     scaleFactor: gsRes.scaleFactor,
     copyIndex: previewCopyIdx,
     serialNumber: printer.serial,
     skipInkLayer: true,
+    targetWidthDots: gsTargetWidthDots,
+    maxWidthDots: gsMaxWidthDots,
+    trimMargins: Boolean(scene.borderless),
   });
   const gs = encodeGsV0(fullRes.canvas);
   downloadBlob(
@@ -544,6 +627,7 @@ export async function sendPrintToBridgeOrQueue(
         skipInkLayer: true,
         targetWidthDots,
         maxWidthDots: headLimitDots,
+        trimMargins: Boolean(scene.borderless && !splitEnabled),
       });
       if (i === 0) {
         sentW = res.canvas.width;
@@ -559,6 +643,7 @@ export async function sendPrintToBridgeOrQueue(
       skipInkLayer: true,
       targetWidthDots,
       maxWidthDots: headLimitDots,
+      trimMargins: Boolean(scene.borderless && !splitEnabled),
     });
     sentW = res.canvas.width;
     sentH = res.canvas.height;

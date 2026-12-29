@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DOTS_PER_MM, MAX_WIDTH_DOTS, MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
+import { DOTS_PER_MM, MAX_BORDERLESS_MM, MAX_WIDTH_DOTS, MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
 import type { HeadWidths } from '../utils/printerClient';
 import { makeThumbnailDataUrl } from '../engine/thermalEngine';
 import type {
@@ -190,6 +190,9 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
   );
 
   const headerDims = useMemo(() => {
+    if (scene.borderless && !splitEnabled && dims.w > 0 && dims.h > 0) {
+      return dims;
+    }
     const rawW = nativePrintInfo.widthPx;
     const rawH = nativePrintInfo.heightPx;
     const targetW =
@@ -207,7 +210,17 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
       wBytes,
       gsBytes: 8 + wBytes * targetH,
     };
-  }, [nativePrintInfo, scene.borderless, splitEnabled]);
+  }, [dims, nativePrintInfo, scene.borderless, splitEnabled]);
+
+  const previewLabelSizeMm = useMemo(() => {
+    if (scene.borderless && !splitEnabled && dims.w > 0 && dims.h > 0) {
+      return {
+        w: MAX_BORDERLESS_MM,
+        h: Math.max(1, Number((MAX_BORDERLESS_MM * (dims.h / Math.max(1, dims.w))).toFixed(1))),
+      };
+    }
+    return { w: scene.label.w, h: scene.label.h };
+  }, [scene.borderless, splitEnabled, dims.w, dims.h, scene.label.w, scene.label.h]);
 
   if (!open) return null;
 
@@ -356,7 +369,8 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
           splitPlan={splitPlan}
           stripPreviews={stripPreviews}
           copyPreviewUrls={copyPreviewUrls}
-          labelSizeMm={{ w: scene.label.w, h: scene.label.h }}
+          labelSizeMm={previewLabelSizeMm}
+          renderedDots={scene.borderless && !splitEnabled && dims.w > 0 ? { w: dims.w, h: dims.h } : undefined}
           counterEl={counterEl}
           copies={copies}
           previewCopyIdx={previewCopyIdx}
@@ -371,6 +385,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
           rollTracker={rollTracker}
           sheetPresets={sheetPresets}
           headWidths={headWidths}
+          renderedDims={dims}
           splitEnabled={splitEnabled}
           splitCount={Math.max(2, splitCount)}
           pageWidthMm={pageWidthMm}

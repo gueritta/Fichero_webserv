@@ -36,6 +36,7 @@ export interface PrintSettingsSidebarProps {
   rollTracker: RollTrackerState;
   sheetPresets: SheetPreset[];
   headWidths?: HeadWidths | null;
+  renderedDims?: { w: number; h: number; wBytes: number; gsBytes: number };
   splitEnabled: boolean;
   splitCount: number;
   pageWidthMm: number;
@@ -65,6 +66,7 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
   rollTracker,
   sheetPresets,
   headWidths = null,
+  renderedDims,
   splitEnabled,
   splitCount,
   pageWidthMm,
@@ -120,15 +122,18 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
   const targetHMm = splitEnabled ? splitPlan.stripHeightMm : scene.label.h;
   const nativeDpi = Math.round(DOTS_PER_MM * 25.4);
   const nativePrintInfo = computeExportPixelInfo(targetWMm, targetHMm, nativeDpi);
-  const directPrintW =
-    scene.borderless && !splitEnabled
-      ? MAX_WIDTH_DOTS
-      : Math.min(MAX_WIDTH_DOTS, nativePrintInfo.widthPx);
-  const directPrintH =
-    nativePrintInfo.widthPx > 0 && directPrintW !== nativePrintInfo.widthPx
-      ? Math.max(16, Math.round(nativePrintInfo.heightPx * (directPrintW / nativePrintInfo.widthPx)))
-      : nativePrintInfo.heightPx;
-  const directPrintBytes = Math.ceil(directPrintW / 8);
+  const useRenderedBorderless = Boolean(scene.borderless && !splitEnabled && renderedDims && renderedDims.w > 0);
+  const directPrintW = useRenderedBorderless
+    ? renderedDims!.w
+    : scene.borderless && !splitEnabled
+    ? MAX_WIDTH_DOTS
+    : Math.min(MAX_WIDTH_DOTS, nativePrintInfo.widthPx);
+  const directPrintH = useRenderedBorderless
+    ? renderedDims!.h
+    : nativePrintInfo.widthPx > 0 && directPrintW !== nativePrintInfo.widthPx
+    ? Math.max(16, Math.round(nativePrintInfo.heightPx * (directPrintW / nativePrintInfo.widthPx)))
+    : nativePrintInfo.heightPx;
+  const directPrintBytes = useRenderedBorderless ? renderedDims!.wBytes : Math.ceil(directPrintW / 8);
   const exportInfo = computeExportPixelInfo(targetWMm, targetHMm, exportDpi);
 
   const layoutBadge = splitEnabled && scene.nup.enabled
@@ -270,7 +275,7 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
           </label>
           <label
             className="flex items-center justify-between text-[11px] text-[#d5d9e2] cursor-pointer"
-            title="Stretch print output edge-to-edge across the full 1648-dot (206 B/row · 216 mm) print head with zero margin padding"
+            title="Trim outer white margins and stretch artwork edge-to-edge across the full 1648-dot (206 B/row) print head"
           >
             <span>Borderless ({MAX_WIDTH_DOTS}d · {MAX_WIDTH_BYTES} B)</span>
             <input
@@ -288,6 +293,11 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
               className="accent-[#e85d2a]"
             />
           </label>
+          {scene.borderless && (
+            <p className="text-[9.5px] text-[#8e96a6] leading-snug">
+              Trims outer white margins &amp; fills all 1648 dots (~206.2 mm physical head width).
+            </p>
+          )}
         </TreeSubsection>
 
         {/* Tree 2b: Roll Length Tracker */}

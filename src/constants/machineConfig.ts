@@ -127,14 +127,20 @@ export const WIRE_VIEW_MODES: readonly { id: WireViewMode; label: string }[] = [
   { id: 'hex', label: 'Hex' },
 ];
 
+export const PROTOCOL_REFERENCE_URL = 'https://github.com/gueritta/fichero-protocol-re';
+export const PROTOCOL_REFERENCE_LOCAL_PATH = 'docs/fichero-protocol-re/PRINTER-COMMAND-DICTIONARY.md';
+
 export const QUICK_PROBES: readonly QuickProbeConfig[] = [
   { label: 'Model', hex: '10 FF 20 F0' },
   { label: 'Firmware', hex: '10 FF 20 F1' },
   { label: 'Battery', hex: '10 FF 50 F1' },
+  { label: 'Status', hex: '10 FF 40' },
+  { label: 'Info 70', hex: '10 FF 70' },
   { label: 'Wakeup', hex: '00 00 00 00 00 00 00 00 00 00 00 00' },
   { label: 'Feed 5 mm', hex: '1B 4A 28', envelope: true },
   { label: 'Retract 5 mm', hex: '1B 4B 28', envelope: true },
   { label: 'Stripe 1648×16', hex: '1D 76 30 00 CE 00 10 00', kind: 'test-stripe-1648x16' },
+  { label: 'Recover', hex: '10 FF 04' },
   { label: 'Stop', hex: '10 FF FE 45' },
 ];
 
