@@ -222,7 +222,7 @@ export function createDefaultElementDecoration(
   overrides: Partial<ElementDecoration> = {}
 ): ElementDecoration {
   return {
-    invert: false,
+    invert: Boolean(overrides.invert),
     background: {
       enabled: false,
       grey: 15,

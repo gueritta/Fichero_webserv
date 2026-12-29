@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { BookmarkPlus, Database, Scissors, Trash2, Upload, X } from 'lucide-react';
-import type { FontRef, LabelScene, ServerAssetRecord, SheetPreset } from '../types/studio';
+import type { DitherMode, FontRef, LabelScene, ServerAssetRecord, SheetPreset } from '../types/studio';
 import { DOTS_PER_MM, MAX_WIDTH_MM } from '../types/studio';
+import { DITHER_MODELS } from '../engine/thermal/dithering';
 import type { HeadWidths } from '../utils/printerClient';
 
 interface SheetSetupPanelProps {
@@ -279,14 +280,19 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
             <p className="text-[10px] text-amber-400">Fast feed + low density may print faint.</p>
           )}
 
-          <label className="flex items-center justify-between text-[11px] text-[#d5d9e2] cursor-pointer">
-            <span>Floyd-Steinberg dither</span>
-            <input
-              type="checkbox"
-              checked={scene.dither === 'floyd'}
-              onChange={(e) => onUpdateScene({ dither: e.target.checked ? 'floyd' : 'threshold' }, 'Toggle dither')}
-              className="accent-[#e85d2a]"
-            />
+          <label className="block space-y-1 text-[11px] text-[#d5d9e2]">
+            <span className="text-[10px] text-[#98a0ae]">Default dither model</span>
+            <select
+              value={scene.dither}
+              onChange={(e) => onUpdateScene({ dither: e.target.value as DitherMode }, 'Change dither model')}
+              className="studio-input text-[11px]"
+            >
+              {DITHER_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} — {m.shortDesc}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="flex items-center justify-between text-[11px] text-[#d5d9e2] cursor-pointer">

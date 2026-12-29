@@ -1,27 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas as FabricCanvas, FabricObject, Rect } from 'fabric';
-import {
-  Copy,
-  Crosshair,
-  Crop,
-  Eraser,
-  Layers,
-  Trash2,
-  BookmarkPlus,
-  ArrowUpToLine,
-  ArrowDownToLine,
-  SlidersHorizontal,
-  Contrast,
-  Lock,
-  Unlock,
-  AlignCenterHorizontal,
-  AlignCenterVertical,
-} from 'lucide-react';
 import type { ImageElement, LabelScene, SceneElement } from '../types/studio';
-import { computeDivideLayout } from '../engine/thermalEngine';
 import { clamp, round1 } from '../utils/storage';
 import { DraftingRulers } from './DraftingRulers';
-import { MIN_ZOOM, MAX_ZOOM } from '../constants/studioConfig';
+import {
+  ELEMENT_LONG_PRESS_MS,
+  FLOATING_TOOLBAR_AUTO_HIDE_MS,
+  LONG_PRESS_TOLERANCE_PX,
+  MIN_ZOOM,
+  MAX_ZOOM,
+} from '../constants/studioConfig';
+import {
+  SNAP_TOLERANCE_MM,
+  computeDisplayDimensionsMm,
+  computeFloatingToolbarPos,
+  getElementHeightMm,
+  type ContextMenuState,
+  type LiveReadout,
+} from './stage/stageGeometry';
+import { StageLiveGuides } from './stage/StageLiveGuides';
+import { CropOverlay } from './stage/CropOverlay';
+import { CutoutOverlay } from './stage/CutoutOverlay';
+import { EraserOverlay } from './stage/EraserOverlay';
+import { SelectionFloatingToolbar } from './stage/SelectionFloatingToolbar';
+import { StageContextMenu } from './stage/StageContextMenu';
 export { MIN_ZOOM, MAX_ZOOM };
 
 interface LabelStageProps {
@@ -34,6 +36,7 @@ interface LabelStageProps {
   selectedId: string | null;
   inkCanvas: HTMLCanvasElement | null;
   cropMode: boolean;
+  cutoutMode: boolean;
   eraserMode: boolean;
   eraserSizePx: number;
   eraserRestore: boolean;
@@ -49,6 +52,7 @@ interface LabelStageProps {
   onSaveSnippet: (id: string) => void;
   onCopyElement: (id: string) => void;
   onToggleCrop: (v: boolean) => void;
+  onToggleCutout: (v: boolean) => void;
   onToggleEraser: (v: boolean) => void;
   onExitNup?: () => void;
   onOpenMobileInspector?: () => void;
@@ -57,68 +61,6 @@ interface LabelStageProps {
   stageRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-interface LiveReadout {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  angle: number;
-  mode: 'move' | 'scale' | 'rotate';
-  screenX: number;
-  screenY: number;
-  distLeft: number;
-  distTop: number;
-  distRight: number;
-  distBottom: number;
-  snapX: number | null;
-  snapY: number | null;
-  nearestGapLabel?: string;
-}
-
-interface ContextMenuState {
-  x: number;
-  y: number;
-  elementId: string;
-}
-
-function getElementHeightMm(el: SceneElement): number {
-  if (el.type === 'text') {
-    if (el.h && el.h > 0) return round1(el.h);
-    const size = el.size || 4;
-    const lh = el.lineHeight || 1.2;
-    const pad = el.padding ?? (el.border || el.invert ? Math.max(0.6, size * 0.16) : 0);
-    const innerW = Math.max(2, (el.w || 20) - pad * 2);
-    const avgCharW = size * 0.56;
-    const maxCharsPerLine = Math.max(1, Math.floor(innerW / Math.max(0.5, avgCharW)));
-    const paragraphs = (el.text || '').split('\n');
-    let totalLines = 0;
-    for (const p of paragraphs) {
-      if (el.wrap === false) {
-        totalLines += 1;
-      } else {
-        totalLines += Math.max(1, Math.ceil(Math.max(1, p.length) / maxCharsPerLine));
-      }
-    }
-    return round1(Math.max(size, totalLines * size * lh + pad * 2));
-  }
-  if (el.type === 'counter') {
-    if (el.h && el.h > 0) return round1(el.h);
-    const size = el.size || 4;
-    const lh = el.lineHeight || 1.2;
-    const pad = el.padding ?? (el.border || el.invert ? Math.max(0.6, size * 0.16) : 0);
-    return round1(Math.max(size, size * lh + pad * 2));
-  }
-  if (el.type === 'shape' && el.kind === 'line') {
-    return round1(Math.max(1.8, el.h || 0.5));
-  }
-  if (el.type === 'markdown') {
-    return round1(Math.max(6, el.h || 20));
-  }
-  if (el.type === 'svg') {
-    return round1(Math.max(4, el.h || 18));
-  }
-  return round1(Math.max(1, el.h ?? 8));
-}
 
 export const LabelStage: React.FC<LabelStageProps> = ({
   scene,
@@ -130,6 +72,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   selectedId,
   inkCanvas,
   cropMode,
+  cutoutMode,
   eraserMode,
   eraserSizePx,
   eraserRestore,
@@ -145,6 +88,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   onSaveSnippet,
   onCopyElement,
   onToggleCrop,
+  onToggleCutout,
   onToggleEraser,
   onExitNup,
   onOpenMobileInspector,
@@ -162,20 +106,46 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   const pxRef = useRef<number>(pxPerMm);
   const zoomRef = useRef<number>(zoom);
   const panRef = useRef<{ x: number; y: number }>(pan);
-  const interactiveDisabledRef = useRef<boolean>(cropMode || eraserMode || scene.nup.enabled);
+  const interactiveDisabledRef = useRef<boolean>(cropMode || cutoutMode || eraserMode || scene.nup.enabled);
   const isPinchingRef = useRef<boolean>(false);
   const isTransformingRef = useRef<boolean>(false);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const bgPanRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  const bgPanRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+  } | null>(null);
   const altCloneRef = useRef<{ active: boolean; sourceId: string; origX: number; origY: number } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const autoHideTimerRef = useRef<number | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
   const isUpdatingFromReactRef = useRef(false);
 
   const [liveReadout, setLiveReadout] = useState<LiveReadout | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [selectionMoreOpen, setSelectionMoreOpen] = useState(false);
+  const [floatingBarVisible, setFloatingBarVisible] = useState(false);
+
+  const clearAutoHideTimer = useCallback(() => {
+    if (autoHideTimerRef.current !== null) {
+      window.clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissFloatingBar = useCallback(() => {
+    clearAutoHideTimer();
+    setFloatingBarVisible(false);
+    setSelectionMoreOpen(false);
+  }, [clearAutoHideTimer]);
+
+  selectedIdRef.current = selectedId;
 
   // Latest callbacks & gesture state refs so event handlers never go stale
   const cbRef = useRef({
@@ -198,17 +168,12 @@ export const LabelStage: React.FC<LabelStageProps> = ({
   pxRef.current = pxPerMm;
   zoomRef.current = zoom;
   panRef.current = pan;
-  interactiveDisabledRef.current = cropMode || eraserMode || scene.nup.enabled;
+  interactiveDisabledRef.current = cropMode || cutoutMode || eraserMode || scene.nup.enabled;
 
   const widthPx = Math.round(scene.label.w * pxPerMm);
   const heightPx = Math.round(scene.label.h * pxPerMm);
 
-  const displayWmm = scene.nup.enabled
-    ? Math.min(50, scene.nup.cols * scene.nup.tileW + Math.max(0, scene.nup.cols - 1) * scene.nup.gutterMm)
-    : scene.label.w;
-  const displayHmm = scene.nup.enabled
-    ? Math.min(200, scene.nup.rows * scene.nup.tileH + Math.max(0, scene.nup.rows - 1) * scene.nup.gutterMm)
-    : scene.label.h;
+  const { wMm: displayWmm, hMm: displayHmm } = computeDisplayDimensionsMm(scene);
   const displayWPx = Math.round(displayWmm * pxPerMm);
   const displayHPx = Math.round(displayHmm * pxPerMm);
 
@@ -335,11 +300,23 @@ export const LabelStage: React.FC<LabelStageProps> = ({
       return;
     }
 
-    // Single-pointer drag on empty dark viewport area pans the canvas
+    // Single-pointer drag on empty dark viewport area (or outside paper) pans; a tap unselects
     const target = e.target as HTMLElement;
-    const isBgTap = target === e.currentTarget || target.dataset?.viewportBg === 'true';
-    if (map.size === 1 && isBgTap) {
-      bgPanRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+    const isInsideInteractiveOverlay = Boolean(target.closest('[role="toolbar"], [role="menu"]'));
+    const isOutsidePaper =
+      !isInsideInteractiveOverlay &&
+      (target === e.currentTarget ||
+        target.dataset?.viewportBg === 'true' ||
+        !paperRef.current?.contains(target));
+    if (map.size === 1 && isOutsidePaper) {
+      bgPanRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        moved: false,
+      };
     }
   };
 
@@ -394,6 +371,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     map.set(e.pointerId, nextPt);
 
     if (bgPanRef.current && bgPanRef.current.pointerId === e.pointerId) {
+      if (Math.hypot(e.clientX - bgPanRef.current.startX, e.clientY - bgPanRef.current.startY) > 6) {
+        bgPanRef.current.moved = true;
+      }
       const dx = e.clientX - bgPanRef.current.lastX;
       const dy = e.clientY - bgPanRef.current.lastY;
       bgPanRef.current.lastX = e.clientX;
@@ -408,7 +388,12 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     const map = activePointersRef.current;
     map.delete(e.pointerId);
     if (bgPanRef.current?.pointerId === e.pointerId) {
+      const wasTap = e.type === 'pointerup' && !bgPanRef.current.moved && !isPinchingRef.current;
       bgPanRef.current = null;
+      if (wasTap) {
+        dismissFloatingBar();
+        cbRef.current.onSelect(null);
+      }
     }
     if (isPinchingRef.current && map.size < 2) {
       isPinchingRef.current = false;
@@ -457,7 +442,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
       let nearestGapLabel: string | undefined;
 
       if (mode === 'move') {
-        const tol = 0.7; // mm snap tolerance
+        const tol = SNAP_TOLERANCE_MM; // mm snap tolerance
         const labelCX = sc.label.w / 2;
         const labelCY = sc.label.h / 2;
         const objCX = xMm + wMm / 2;
@@ -559,11 +544,17 @@ export const LabelStage: React.FC<LabelStageProps> = ({
       const e = opt.e as MouseEvent;
       const el = getElByObj(opt.target);
 
-      // Right-click opens context menu (FR-10)
+      // Right-click opens context menu (FR-10) and hides floating bar so menus never collide
       if (e.button === 2 && el) {
+        dismissFloatingBar();
         cbRef.current.onSelect(el.id);
         setContextMenu({ x: e.clientX, y: e.clientY, elementId: el.id });
         return;
+      }
+
+      // Clicking an already-selected element again dismisses the floating selection toolbar
+      if (el && el.id === selectedIdRef.current) {
+        dismissFloatingBar();
       }
 
       // FR-8 Alt/Option + drag prepares duplicate-on-drop
@@ -603,10 +594,11 @@ export const LabelStage: React.FC<LabelStageProps> = ({
           }
           longPressTimerRef.current = null;
           longPressStartRef.current = null;
-        }, 480);
+        }, ELEMENT_LONG_PRESS_MS);
       }
 
       if (!opt.target) {
+        dismissFloatingBar();
         cbRef.current.onSelect(null);
       }
     });
@@ -616,7 +608,10 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         const rawEv = opt.e as Event;
         const mx = (rawEv as TouchEvent).touches?.[0]?.clientX ?? (rawEv as MouseEvent).clientX;
         const my = (rawEv as TouchEvent).touches?.[0]?.clientY ?? (rawEv as MouseEvent).clientY;
-        if (Math.hypot(mx - longPressStartRef.current.x, my - longPressStartRef.current.y) > 8) {
+        if (
+          Math.hypot(mx - longPressStartRef.current.x, my - longPressStartRef.current.y) >
+          LONG_PRESS_TOLERANCE_PX
+        ) {
           window.clearTimeout(longPressTimerRef.current);
           longPressTimerRef.current = null;
           longPressStartRef.current = null;
@@ -781,7 +776,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     }
 
     // Add or update transparent hit-proxies matching scene elements in exact mm coordinates (center-origin)
-    const interactiveDisabled = cropMode || eraserMode || scene.nup.enabled;
+    const interactiveDisabled = cropMode || cutoutMode || eraserMode || scene.nup.enabled;
     fc.skipTargetFind = interactiveDisabled || isPinchingRef.current;
 
     // Toggle pointer-events on Fabric's wrapper so N-up preview never swallows dead clicks
@@ -861,9 +856,9 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         evented: !interactiveDisabled && el.visible !== false,
         lockMovementX: locked,
         lockMovementY: locked,
-        lockScalingX: locked || (el.type === 'image' && (cropMode || eraserMode)),
+        lockScalingX: locked || (el.type === 'image' && (cropMode || cutoutMode || eraserMode)),
         lockScalingY: locked || (el.type === 'shape' && el.kind === 'line'),
-        lockRotation: locked || (el.type === 'image' && (cropMode || eraserMode)),
+        lockRotation: locked || (el.type === 'image' && (cropMode || cutoutMode || eraserMode)),
       });
       if (!(isTransformingRef.current && selectedId === el.id)) {
         obj.setCoords();
@@ -881,7 +876,7 @@ export const LabelStage: React.FC<LabelStageProps> = ({
 
     fc.requestRenderAll();
     isUpdatingFromReactRef.current = false;
-  }, [scene, pxPerMm, widthPx, heightPx, zoom, selectedId, lockDrag, cropMode, eraserMode, hoverId]);
+  }, [scene, pxPerMm, widthPx, heightPx, zoom, selectedId, lockDrag, cropMode, cutoutMode, eraserMode, hoverId]);
 
   const selectedEl = scene.elements.find((e) => e.id === selectedId) || null;
   const selectedImg = selectedEl?.type === 'image' ? (selectedEl as ImageElement) : null;
@@ -897,26 +892,67 @@ export const LabelStage: React.FC<LabelStageProps> = ({
     return () => ro.disconnect();
   }, [viewportRef]);
 
-  // Fixed 1:1 viewport-space position for floating selection toolbar (never follows view zoom scale!)
-  const floatingToolbarPos = (() => {
-    if (!selectedEl || cropMode || eraserMode || liveReadout || scene.nup.enabled) return null;
-    const elH = getElementHeightMm(selectedEl);
-    const elLeftPx = pan.x + selectedEl.x * pxPerMm * zoom;
-    const elRightPx = pan.x + (selectedEl.x + selectedEl.w) * pxPerMm * zoom;
-    const elTopPx = pan.y + selectedEl.y * pxPerMm * zoom;
-    const elBottomPx = pan.y + (selectedEl.y + elH) * pxPerMm * zoom;
-    const elCenterX = (elLeftPx + elRightPx) / 2;
+  // Show floating toolbar when a new element is selected; hide when cleared or overlay modes activate
+  useEffect(() => {
+    clearAutoHideTimer();
+    setSelectionMoreOpen(false);
+    if (!selectedId || cropMode || cutoutMode || eraserMode || scene.nup.enabled) {
+      setFloatingBarVisible(false);
+      return;
+    }
+    setFloatingBarVisible(true);
+  }, [selectedId, cropMode, cutoutMode, eraserMode, scene.nup.enabled, clearAutoHideTimer]);
 
-    const margin = 10;
-    const toolbarH = 54;
-    const maxW = Math.max(220, viewportSize.w - margin * 2);
-    const preferAbove = elTopPx > toolbarH + margin + 8;
-    const rawTop = preferAbove ? elTopPx - toolbarH - 10 : elBottomPx + 10;
-    const top = clamp(rawTop, margin, Math.max(margin, viewportSize.h - toolbarH - margin));
-    const maxEstW = Math.min(maxW, 480);
-    const centerX = clamp(elCenterX, margin + maxEstW / 2, Math.max(margin + maxEstW / 2, viewportSize.w - margin - maxEstW / 2));
-    return { left: centerX, top, maxW };
-  })();
+  // Dismiss floating toolbar immediately when dragging/scaling/rotating or opening right-click context menu
+  useEffect(() => {
+    if (liveReadout || contextMenu) {
+      dismissFloatingBar();
+    }
+  }, [liveReadout, contextMenu, dismissFloatingBar]);
+
+  // Auto-hide floating toolbar 1500ms after selection (paused while More popover is open)
+  useEffect(() => {
+    clearAutoHideTimer();
+    if (!floatingBarVisible || selectionMoreOpen || liveReadout || contextMenu || !selectedId) {
+      return;
+    }
+    autoHideTimerRef.current = window.setTimeout(() => {
+      autoHideTimerRef.current = null;
+      setFloatingBarVisible(false);
+      setSelectionMoreOpen(false);
+    }, FLOATING_TOOLBAR_AUTO_HIDE_MS);
+    return clearAutoHideTimer;
+  }, [floatingBarVisible, selectionMoreOpen, liveReadout, contextMenu, selectedId, clearAutoHideTimer]);
+
+  // Dismiss floating toolbar when clicking outside the label canvas (outside paperRef; toolbar stops propagation)
+  useEffect(() => {
+    if (!floatingBarVisible) return;
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && paperRef.current?.contains(target)) return;
+      dismissFloatingBar();
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown);
+    };
+  }, [floatingBarVisible, dismissFloatingBar]);
+
+  // Clean up any pending auto-hide timeout on unmount
+  useEffect(() => clearAutoHideTimer, [clearAutoHideTimer]);
+
+  // Fixed 1:1 viewport-space position for floating selection toolbar (never follows view zoom scale!)
+  const floatingToolbarPos =
+    floatingBarVisible &&
+    selectedEl &&
+    !cropMode &&
+    !cutoutMode &&
+    !eraserMode &&
+    !liveReadout &&
+    !contextMenu &&
+    !scene.nup.enabled
+      ? computeFloatingToolbarPos(selectedEl, pan, zoom, pxPerMm, viewportSize)
+      : null;
 
   const activeRulerRect = selectedEl
     ? { x: selectedEl.x, y: selectedEl.y, w: selectedEl.w, h: getElementHeightMm(selectedEl) }
@@ -990,84 +1026,11 @@ export const LabelStage: React.FC<LabelStageProps> = ({
             }}
           />
 
-          {/* Non-persisted Divide cut-grid overlay on image (FR-17) */}
-          {!scene.nup.enabled &&
-            scene.elements
-              .filter((e): e is ImageElement => e.type === 'image' && Boolean(e.image.divide?.enabled))
-              .map((imgEl) => {
-                const div = imgEl.image.divide!;
-                const { cols, rows } = computeDivideLayout(imgEl, div);
-                const cells = [];
-                for (let r = 0; r < rows; r++) {
-                  for (let c = 0; c < cols; c++) {
-                    cells.push(
-                      <div
-                        key={`${r}-${c}`}
-                        className="absolute border border-dashed border-[#e85d2a] bg-[#e85d2a]/[0.04] flex items-start justify-start p-0.5"
-                        style={{
-                          left: `${(c / cols) * 100}%`,
-                          top: `${(r / rows) * 100}%`,
-                          width: `${100 / cols}%`,
-                          height: `${100 / rows}%`,
-                        }}
-                      >
-                        <span className="text-[9px] font-mono font-semibold text-[#e85d2a] bg-[#fcfcfa]/90 px-1 leading-tight">
-                          {r + 1},{c + 1}
-                        </span>
-                      </div>
-                    );
-                  }
-                }
-                return (
-                  <div
-                    key={`div-${imgEl.id}`}
-                    className="absolute pointer-events-none z-[18]"
-                    style={{
-                      left: imgEl.x * pxPerMm,
-                      top: imgEl.y * pxPerMm,
-                      width: imgEl.w * pxPerMm,
-                      height: imgEl.h * pxPerMm,
-                    }}
-                  >
-                    {cells}
-                  </div>
-                );
-              })}
-
           {/* Fabric.js interactive layer (wrapped by Fabric inside .canvas-container at top:0 left:0) */}
           <canvas ref={canvasElRef} width={widthPx} height={heightPx} />
 
-          {/* FR-6 Snap alignment guides while moving */}
-          {liveReadout && liveReadout.snapX !== null && (
-            <div
-              className="absolute top-0 bottom-0 w-px bg-[#e85d2a] pointer-events-none z-30"
-              style={{ left: liveReadout.snapX * pxPerMm }}
-            />
-          )}
-          {liveReadout && liveReadout.snapY !== null && (
-            <div
-              className="absolute left-0 right-0 h-px bg-[#e85d2a] pointer-events-none z-30"
-              style={{ top: liveReadout.snapY * pxPerMm }}
-            />
-          )}
-
-          {/* FR-6 Floating live mm readout tooltip */}
-          {liveReadout && (
-            <div
-              className="absolute z-40 pointer-events-none -translate-x-1/2 -translate-y-full px-2 py-1 rounded bg-[#14161a]/95 border border-[#3a3e49] text-[10px] font-mono tabular-nums text-[#eceef2] whitespace-nowrap shadow-lg"
-              style={{
-                left: liveReadout.screenX,
-                top: Math.max(-8, liveReadout.screenY - 10),
-              }}
-            >
-              {liveReadout.mode === 'rotate'
-                ? `${liveReadout.angle}°`
-                : `${liveReadout.x}, ${liveReadout.y} mm · ${liveReadout.w} × ${liveReadout.h} mm`}
-              {liveReadout.nearestGapLabel && (
-                <span className="text-[#e85d2a] ml-1.5">· {liveReadout.nearestGapLabel}</span>
-              )}
-            </div>
-          )}
+          {/* FR-6 Snap alignment guides and floating live mm readout tooltip */}
+          <StageLiveGuides liveReadout={liveReadout} pxPerMm={pxPerMm} />
 
           {/* Floating toolbar moved outside zoomed canvas wrapper so it stays fixed at touch-friendly 1:1 scale */}
 
@@ -1081,6 +1044,18 @@ export const LabelStage: React.FC<LabelStageProps> = ({
                 onToggleCrop(false);
               }}
               onCancel={() => onToggleCrop(false)}
+            />
+          )}
+
+          {/* Live interactive on-canvas simple-form / free-form Cutout overlay */}
+          {cutoutMode && selectedImg && (
+            <CutoutOverlay
+              el={selectedImg}
+              pxPerMm={pxPerMm}
+              onChangeCutout={(cutout, commit, label) => {
+                onChangeElement(selectedImg.id, { cutout }, commit, label || 'Edit cutout');
+              }}
+              onDone={() => onToggleCutout(false)}
             />
           )}
 
@@ -1118,529 +1093,48 @@ export const LabelStage: React.FC<LabelStageProps> = ({
         </div>
       </div>
 
-      {/* Fixed-Scale Enhanced Floating Selection Toolbar (NEVER scales with view zoom; touch-friendly 1:1 px) */}
+      {/* Fixed-Scale Enhanced Floating Selection Toolbar (NEVER scales with view zoom; zero horizontal scroll) */}
       {floatingToolbarPos && selectedEl && (
-        <div
-          role="toolbar"
-          aria-label="Selected element quick actions"
-          onPointerDown={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          className="absolute z-40 -translate-x-1/2 flex items-center gap-1 p-1.5 rounded-xl bg-[#17181c]/95 backdrop-blur-md border border-[#323642] shadow-2xl shadow-black/60 overflow-x-auto no-scrollbar"
-          style={{
-            left: floatingToolbarPos.left,
-            top: floatingToolbarPos.top,
-            maxWidth: floatingToolbarPos.maxW,
+        <SelectionFloatingToolbar
+          selectedEl={selectedEl}
+          position={floatingToolbarPos}
+          moreOpen={selectionMoreOpen}
+          onToggleMore={() => setSelectionMoreOpen((v) => !v)}
+          onCloseMore={() => setSelectionMoreOpen(false)}
+          onDismiss={dismissFloatingBar}
+          onEdit={(id) => {
+            if (onOpenInspector) onOpenInspector(id);
+            else onOpenMobileInspector?.();
           }}
-        >
-          <button
-            type="button"
-            title="Edit properties (long-press element)"
-            aria-label="Edit element"
-            onClick={() => {
-              if (onOpenInspector) onOpenInspector(selectedEl.id);
-              else onOpenMobileInspector?.();
-            }}
-            className="min-h-[42px] px-3.5 rounded-lg text-[13px] font-medium text-white bg-[#e85d2a] hover:bg-[#f26c3b] active:scale-95 transition-transform flex items-center gap-1.5 shrink-0"
-          >
-            <SlidersHorizontal className="w-[18px] h-[18px] shrink-0" />
-            <span>Edit</span>
-          </button>
-
-          <button
-            type="button"
-            title="Duplicate (Alt+Drag)"
-            aria-label="Duplicate element"
-            onClick={() => onDuplicateElement(selectedEl.id)}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-          >
-            <Copy className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title="Invert polarity"
-            aria-label="Toggle invert"
-            onClick={() => onChangeElement(selectedEl.id, { invert: !selectedEl.invert }, true, 'Toggle invert')}
-            className={`min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-              selectedEl.invert
-                ? 'bg-[#e85d2a]/25 text-[#ff9369] border border-[#e85d2a]/50'
-                : 'text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]'
-            }`}
-          >
-            <Contrast className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title="Center horizontally"
-            aria-label="Center horizontally"
-            onClick={() => onCenterElement(selectedEl.id, 'h')}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-          >
-            <AlignCenterHorizontal className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title="Center vertically"
-            aria-label="Center vertically"
-            onClick={() => onCenterElement(selectedEl.id, 'v')}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-          >
-            <AlignCenterVertical className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title="Bring to front"
-            aria-label="Bring to front"
-            onClick={() => onReorderElement(selectedEl.id, 'front')}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-          >
-            <ArrowUpToLine className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title="Send to back"
-            aria-label="Send to back"
-            onClick={() => onReorderElement(selectedEl.id, 'back')}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-          >
-            <ArrowDownToLine className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            title={selectedEl.locked ? 'Unlock element' : 'Lock element'}
-            aria-label={selectedEl.locked ? 'Unlock element' : 'Lock element'}
-            onClick={() => onChangeElement(selectedEl.id, { locked: !selectedEl.locked }, true, selectedEl.locked ? 'Unlock' : 'Lock')}
-            className={`min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center shrink-0 ${
-              selectedEl.locked
-                ? 'bg-[#e85d2a]/20 text-[#ff9369]'
-                : 'text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36]'
-            }`}
-          >
-            {selectedEl.locked ? <Lock className="w-[18px] h-[18px]" /> : <Unlock className="w-[18px] h-[18px]" />}
-          </button>
-
-          {selectedEl.type === 'image' && (
-            <>
-              <button
-                type="button"
-                title="Crop image"
-                aria-label="Crop image"
-                onClick={() => onToggleCrop(true)}
-                className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-              >
-                <Crop className="w-[18px] h-[18px]" />
-              </button>
-              <button
-                type="button"
-                title="Eraser mask"
-                aria-label="Eraser mask"
-                onClick={() => onToggleEraser(true)}
-                className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#d5d9e2] hover:text-white hover:bg-[#2a2d36] shrink-0"
-              >
-                <Eraser className="w-[18px] h-[18px]" />
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            title="Delete element"
-            aria-label="Delete element"
-            onClick={() => onDeleteElement(selectedEl.id)}
-            className="min-w-[42px] min-h-[42px] rounded-lg flex items-center justify-center text-[#e85d2a] hover:bg-[#e85d2a]/15 shrink-0"
-          >
-            <Trash2 className="w-[18px] h-[18px]" />
-          </button>
-        </div>
+          onDuplicateElement={onDuplicateElement}
+          onDeleteElement={onDeleteElement}
+          onCenterElement={onCenterElement}
+          onReorderElement={onReorderElement}
+          onChangeElement={onChangeElement}
+          onSaveSnippet={onSaveSnippet}
+          onToggleCrop={onToggleCrop}
+          onToggleCutout={onToggleCutout}
+          onToggleEraser={onToggleEraser}
+        />
       )}
 
       {/* FR-10 Right-click context menu */}
       {contextMenu && (
-        <div
-          className="fixed z-50 min-w-[200px] py-1.5 rounded-xl bg-[#1b1d23] border border-[#323642] shadow-2xl text-[13px]"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenInspector) onOpenInspector(contextMenu.elementId);
-              else onOpenMobileInspector?.();
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36] font-medium"
-          >
-            <SlidersHorizontal className="w-4 h-4 text-[#e85d2a]" /> Open inspector
-          </button>
-          <div className="my-1 border-t border-[#292c34]" />
-          <button
-            type="button"
-            onClick={() => {
-              onDuplicateElement(contextMenu.elementId);
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <Copy className="w-4 h-4 text-[#98a0ae]" /> Duplicate
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCopyElement(contextMenu.elementId);
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <Layers className="w-4 h-4 text-[#98a0ae]" /> Copy element
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onSaveSnippet(contextMenu.elementId);
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <BookmarkPlus className="w-4 h-4 text-[#98a0ae]" /> Save as snippet
-          </button>
-          <div className="my-1 border-t border-[#292c34]" />
-          <button
-            type="button"
-            onClick={() => {
-              onCenterElement(contextMenu.elementId, 'h');
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <Crosshair className="w-4 h-4 text-[#98a0ae]" /> Center horizontally
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onReorderElement(contextMenu.elementId, 'front');
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <ArrowUpToLine className="w-4 h-4 text-[#98a0ae]" /> Bring to front
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onReorderElement(contextMenu.elementId, 'back');
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#eceef2] hover:bg-[#2a2d36]"
-          >
-            <ArrowDownToLine className="w-4 h-4 text-[#98a0ae]" /> Send to back
-          </button>
-          <div className="my-1 border-t border-[#292c34]" />
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteElement(contextMenu.elementId);
-              setContextMenu(null);
-            }}
-            className="w-full min-h-[40px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[#e85d2a] hover:bg-[#e85d2a]/15"
-          >
-            <Trash2 className="w-4 h-4" /> Delete element
-          </button>
-        </div>
+        <StageContextMenu
+          menu={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onOpenInspector={(id) => {
+            if (onOpenInspector) onOpenInspector(id);
+            else onOpenMobileInspector?.();
+          }}
+          onDuplicateElement={onDuplicateElement}
+          onCopyElement={onCopyElement}
+          onSaveSnippet={onSaveSnippet}
+          onCenterElement={onCenterElement}
+          onReorderElement={onReorderElement}
+          onDeleteElement={onDeleteElement}
+        />
       )}
-    </div>
-  );
-};
-
-/* ----------------------------------------------------- FR-18 Crop Overlay */
-
-interface CropOverlayProps {
-  el: ImageElement;
-  pxPerMm: number;
-  onApply: (crop: { x: number; y: number; w: number; h: number }) => void;
-  onCancel: () => void;
-}
-
-const CropOverlay: React.FC<CropOverlayProps> = ({ el, pxPerMm, onApply, onCancel }) => {
-  const natW = el.naturalW || 640;
-  const natH = el.naturalH || 480;
-  const init = el.crop || { x: 0, y: 0, w: natW, h: natH };
-
-  // Store normalized crop box [0..1] in source-pixel space
-  const [box, setBox] = useState({
-    x: init.x / natW,
-    y: init.y / natH,
-    w: init.w / natW,
-    h: init.h / natH,
-  });
-
-  const dragRef = useRef<{
-    handle: 'move' | 'nw' | 'ne' | 'sw' | 'se';
-    startX: number;
-    startY: number;
-    orig: typeof box;
-  } | null>(null);
-
-  const areaW = el.w * pxPerMm;
-  const areaH = el.h * pxPerMm;
-
-  const startDrag = (e: React.PointerEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se') => {
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragRef.current = { handle, startX: e.clientX, startY: e.clientY, orig: { ...box } };
-  };
-
-  const onMove = (e: React.PointerEvent) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const dx = (e.clientX - d.startX) / areaW;
-    const dy = (e.clientY - d.startY) / areaH;
-    const o = d.orig;
-    let next = { ...o };
-    const min = 0.08;
-    if (d.handle === 'move') {
-      next.x = clamp(o.x + dx, 0, 1 - o.w);
-      next.y = clamp(o.y + dy, 0, 1 - o.h);
-    } else if (d.handle === 'nw') {
-      next.x = clamp(o.x + dx, 0, o.x + o.w - min);
-      next.y = clamp(o.y + dy, 0, o.y + o.h - min);
-      next.w = o.x + o.w - next.x;
-      next.h = o.y + o.h - next.y;
-    } else if (d.handle === 'ne') {
-      next.y = clamp(o.y + dy, 0, o.y + o.h - min);
-      next.w = clamp(o.w + dx, min, 1 - o.x);
-      next.h = o.y + o.h - next.y;
-    } else if (d.handle === 'sw') {
-      next.x = clamp(o.x + dx, 0, o.x + o.w - min);
-      next.w = o.x + o.w - next.x;
-      next.h = clamp(o.h + dy, min, 1 - o.y);
-    } else if (d.handle === 'se') {
-      next.w = clamp(o.w + dx, min, 1 - o.x);
-      next.h = clamp(o.h + dy, min, 1 - o.y);
-    }
-    setBox(next);
-  };
-
-  const endDrag = () => {
-    dragRef.current = null;
-  };
-
-  return (
-    <div
-      className="absolute z-40 select-none"
-      style={{
-        left: el.x * pxPerMm,
-        top: el.y * pxPerMm,
-        width: areaW,
-        height: areaH,
-      }}
-      onPointerMove={onMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-    >
-      {/* Dimmed full original image reference */}
-      <img
-        src={el.src}
-        alt="Crop source"
-        className="absolute inset-0 w-full h-full object-fill opacity-40 pointer-events-none"
-      />
-      {/* Active keep box */}
-      <div
-        className="absolute border-2 border-[#e85d2a] bg-transparent cursor-move shadow-[0_0_0_9999px_rgba(17,18,20,0.52)] overflow-hidden"
-        style={{
-          left: `${box.x * 100}%`,
-          top: `${box.y * 100}%`,
-          width: `${box.w * 100}%`,
-          height: `${box.h * 100}%`,
-        }}
-        onPointerDown={(e) => startDrag(e, 'move')}
-      >
-        <div className="w-full h-full grid grid-cols-3 grid-rows-3 pointer-events-none">
-          {Array.from({ length: 9 }).map((_, i) => (
-            <div key={i} className="border border-white/25" />
-          ))}
-        </div>
-      </div>
-
-      {/* Corner handles */}
-      {(['nw', 'ne', 'sw', 'se'] as const).map((h) => {
-        const left = h.includes('e') ? (box.x + box.w) * 100 : box.x * 100;
-        const top = h.includes('s') ? (box.y + box.h) * 100 : box.y * 100;
-        return (
-          <div
-            key={h}
-            onPointerDown={(e) => startDrag(e, h)}
-            className="absolute w-6 h-6 -ml-3 -mt-3 lg:w-3.5 lg:h-3.5 lg:-ml-[7px] lg:-mt-[7px] bg-white border-2 border-[#e85d2a] rounded-sm cursor-pointer z-10 touch-none"
-            style={{ left: `${left}%`, top: `${top}%` }}
-          />
-        );
-      })}
-
-      {/* Floating confirm bar */}
-      <div className="absolute left-1/2 -translate-x-1/2 -bottom-12 flex items-center gap-1.5 bg-[#17181c] border border-[#323642] rounded-lg px-2.5 py-1.5 shadow-xl whitespace-nowrap">
-        <span className="text-[11px] font-mono tabular-nums text-[#98a0ae] mr-1">
-          {Math.round(box.w * natW)}×{Math.round(box.h * natH)} px
-        </span>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="px-2.5 py-1 text-[12px] rounded text-[#d5d9e2] hover:bg-[#2a2d36]"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            onApply({
-              x: Math.round(box.x * natW),
-              y: Math.round(box.y * natH),
-              w: Math.max(8, Math.round(box.w * natW)),
-              h: Math.max(8, Math.round(box.h * natH)),
-            })
-          }
-          className="px-3 py-1 text-[12px] font-medium rounded bg-[#e85d2a] text-white hover:bg-[#f26c3b]"
-        >
-          Apply
-        </button>
-      </div>
-    </div>
-  );
-};
-
-/* --------------------------------------------------- FR-22 Eraser Overlay */
-
-interface EraserOverlayProps {
-  el: ImageElement;
-  pxPerMm: number;
-  brushSize: number;
-  restore: boolean;
-  onCommitMask: (maskDataUrl: string) => void;
-  onDone: () => void;
-}
-
-const EraserOverlay: React.FC<EraserOverlayProps> = ({
-  el,
-  pxPerMm,
-  brushSize,
-  restore,
-  onCommitMask,
-  onDone,
-}) => {
-  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const drawingRef = useRef(false);
-  const lastPtRef = useRef<{ x: number; y: number } | null>(null);
-  const natW = el.naturalW || 640;
-  const natH = el.naturalH || 480;
-  // Cap working mask resolution so painting and PNG serialization stay instantaneous on huge photos
-  const maskScale = Math.min(1, 1024 / Math.max(natW, natH));
-  const maskW = Math.max(64, Math.round(natW * maskScale));
-  const maskH = Math.max(64, Math.round(natH * maskScale));
-
-  useEffect(() => {
-    const c = maskCanvasRef.current;
-    if (!c) return;
-    c.width = maskW;
-    c.height = maskH;
-    const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, maskW, maskH);
-    if (el.mask) {
-      const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, maskW, maskH);
-      img.src = el.mask;
-    }
-  }, [el.id, el.mask, maskW, maskH]);
-
-  const paintTo = useCallback(
-    (clientX: number, clientY: number, isStart: boolean) => {
-      const c = maskCanvasRef.current;
-      if (!c) return;
-      const rect = c.getBoundingClientRect();
-      const x = ((clientX - rect.left) / rect.width) * maskW;
-      const y = ((clientY - rect.top) / rect.height) * maskH;
-      const radius = Math.max(3, brushSize * (maskW / 240));
-      const ctx = c.getContext('2d')!;
-      ctx.save();
-      ctx.globalCompositeOperation = restore ? 'destination-out' : 'source-over';
-      ctx.strokeStyle = 'rgba(232,93,42,0.85)';
-      ctx.fillStyle = 'rgba(232,93,42,0.85)';
-      ctx.lineWidth = radius * 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      if (isStart || !lastPtRef.current) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-      }
-      ctx.restore();
-      lastPtRef.current = { x, y };
-    },
-    [brushSize, maskW, maskH, restore]
-  );
-
-  const commit = () => {
-    const c = maskCanvasRef.current;
-    if (!c) return;
-    onCommitMask(c.toDataURL('image/png'));
-  };
-
-  return (
-    <div
-      className="absolute z-40"
-      style={{
-        left: el.x * pxPerMm,
-        top: el.y * pxPerMm,
-        width: el.w * pxPerMm,
-        height: el.h * pxPerMm,
-      }}
-    >
-      <canvas
-        ref={maskCanvasRef}
-        className="w-full h-full border-2 border-[#e85d2a] cursor-crosshair touch-none opacity-65"
-        onPointerDown={(e) => {
-          drawingRef.current = true;
-          lastPtRef.current = null;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          paintTo(e.clientX, e.clientY, true);
-        }}
-        onPointerMove={(e) => {
-          if (drawingRef.current) paintTo(e.clientX, e.clientY, false);
-        }}
-        onPointerUp={() => {
-          if (drawingRef.current) {
-            drawingRef.current = false;
-            lastPtRef.current = null;
-            commit();
-          }
-        }}
-        onPointerCancel={() => {
-          if (drawingRef.current) {
-            drawingRef.current = false;
-            lastPtRef.current = null;
-            commit();
-          }
-        }}
-      />
-      <div className="absolute left-1/2 -translate-x-1/2 -bottom-10 flex items-center gap-2 bg-[#17181c] border border-[#323642] rounded-md px-2.5 py-1 shadow-xl whitespace-nowrap">
-        <span className="text-[11px] text-[#d5d9e2]">
-          {restore ? 'Restore brush active' : 'Erase brush active'}
-        </span>
-        <button
-          type="button"
-          onClick={onDone}
-          className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#e85d2a] text-white hover:bg-[#f26c3b]"
-        >
-          Done
-        </button>
-      </div>
     </div>
   );
 };

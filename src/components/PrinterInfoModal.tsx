@@ -50,32 +50,37 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
       : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 md:p-4" onClick={onClose}>
-      <div
-        className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl md:rounded-xl bg-[#17181c] border border-[#2f333d] shadow-2xl pb-safe"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#292c34]">
-          <div>
-            <h2 className="text-[15px] font-semibold text-[#eceef2]">Printer Connection</h2>
-            <p className="text-[11px] text-[#98a0ae]">
-              {status.connected
-                ? transportKind === 'webble'
-                  ? 'Connected over Web Bluetooth (this device)'
-                  : 'Connected to hardware bridge'
-                : 'Offline · local PNG / GS v 0 export ready'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-md text-[#98a0ae] hover:text-white hover:bg-[#262932]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Printer Connection"
+      className="fixed inset-0 z-[60] w-screen h-[100dvh] flex flex-col bg-[#141519] text-[#d5d9e2] overflow-hidden pb-safe"
+    >
+      <header className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-[#292c34] bg-[#141519]">
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold text-[#eceef2]">Printer Connection</h2>
+          <p className="text-[11.5px] text-[#98a0ae] truncate">
+            {status.connected
+              ? transportKind === 'webble'
+                ? 'Connected over Web Bluetooth (this device)'
+                : 'Connected to hardware bridge'
+              : 'Offline · local PNG / GS v 0 export ready'}
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close printer connection"
+          title="Close (Esc)"
+          className="min-h-[36px] px-2.5 rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#262932] border border-transparent hover:border-[#343844] flex items-center gap-1.5 text-[12px] font-medium transition-colors shrink-0"
+        >
+          <X className="w-4 h-4" />
+          <span className="hidden sm:inline">Close</span>
+        </button>
+      </header>
 
-        <div className="p-5 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="w-full max-w-2xl mx-auto p-5 sm:p-8 space-y-5">
           <div className="p-3 rounded-lg bg-[#111214] border border-[#292c34] space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] text-[#98a0ae]">Connection</span>

@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  ChevronDown,
   GripHorizontal,
   Layers,
   Maximize2,
@@ -126,9 +125,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         </div>
       </div>
 
-      {/* Shared Inspector | Layers Menu Header */}
-      <div className="h-[48px] shrink-0 px-2.5 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5">
+      {/* Shared Inspector | Layers Menu Header (zero horizontal scroll down to 320px) */}
+      <div className="h-[48px] shrink-0 px-2.5 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => onTabChange('inspector')}
@@ -136,8 +135,8 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               activeTab === 'inspector' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             } ${!hasSelection && activeTab !== 'inspector' ? 'opacity-70' : ''}`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Inspector
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>Inspector</span>
           </button>
           <button
             type="button"
@@ -146,9 +145,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               activeTab === 'layers' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Layers className="w-3.5 h-3.5 shrink-0" />
             <span>Layers</span>
-            <span className="font-mono text-[11px] text-[#7f8796]">({elementCount})</span>
+            <span className="font-mono tabular-nums text-[11px] text-[#7f8796]">({elementCount})</span>
           </button>
         </div>
 
@@ -164,18 +163,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            title="Collapse panel"
-            aria-label="Collapse panel"
-            className="min-w-[38px] min-h-[38px] rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
-          >
-            <ChevronDown className="w-[18px] h-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
             title="Close panel"
             aria-label="Close panel"
-            className="min-w-[38px] min-h-[38px] rounded-lg text-[#8e96a6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
+            className="min-w-[38px] min-h-[38px] rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#242731] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>

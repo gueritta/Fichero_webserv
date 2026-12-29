@@ -1,13 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { AlertTriangle, Lock, Unlock, Upload } from 'lucide-react';
-import type { SvgColorMode, SvgElement } from '../types/studio';
+import type { DitherMode, SvgColorMode, SvgElement } from '../types/studio';
 import { renderSvgElementToCanvas } from '../engine/thermalEngine';
+import { DITHER_MODELS } from '../engine/thermal/dithering';
 import { DOTS_PER_MM } from '../types/studio';
 import { sanitizeSvgMarkup } from '../utils/svgSanitizer';
 
 interface SvgElementInspectorProps {
   el: SvgElement;
-  labelDither: 'threshold' | 'floyd';
+  labelDither: DitherMode;
   density: number;
   onChange: (patch: Partial<SvgElement>, commit?: boolean, label?: string) => void;
   onToast: (msg: string) => void;
@@ -285,12 +286,15 @@ export const SvgElementInspector: React.FC<SvgElementInspectorProps> = ({
           <select
             value={el.dither || 'inherit'}
             disabled={Boolean(el.rasterizeLock)}
-            onChange={(e) => onChange({ dither: e.target.value as 'inherit' | 'threshold' | 'floyd' }, true, 'SVG dither')}
+            onChange={(e) => onChange({ dither: e.target.value as 'inherit' | DitherMode }, true, 'SVG dither')}
             className="studio-input text-[11px]"
           >
             <option value="inherit">Use label default ({labelDither})</option>
-            <option value="threshold">Threshold (razor-sharp vector)</option>
-            <option value="floyd">Floyd-Steinberg (gradients)</option>
+            {DITHER_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label} ({m.shortDesc})
+              </option>
+            ))}
           </select>
         </label>
 

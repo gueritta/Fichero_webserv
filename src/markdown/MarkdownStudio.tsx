@@ -1,17 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Upload,
-  FileText,
-  Download,
-  Copy,
-  AlertCircle,
-  Sparkles,
-  Tag,
-  Trash2,
-  Columns,
-  Eye,
-  SlidersHorizontal,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Trash2, Upload } from 'lucide-react';
 import type {
   BlockStyleOverride,
   ContainerStyleRule,
@@ -23,8 +11,6 @@ import type {
 import {
   blocksToSafeHtml,
   detectMarkdownSyntax,
-  escapeHtml,
-  extractPlainTextFromInline,
   parseMarkdown,
   SAMPLE_MARKDOWN,
 } from './parser';
@@ -38,16 +24,19 @@ import {
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { MarkdownStylePanel } from './MarkdownStylePanel';
 import { downloadBlob, uid } from '../utils/storage';
-
-const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB limit
-const ALLOWED_EXTS = ['.md', '.txt'];
+import {
+  ALLOWED_MD_EXTS,
+  MAX_MD_FILE_BYTES,
+  buildStyledMarkdownHtml,
+  extractLabelLinesFromBlocks,
+} from './studio/markdownExport';
+import { MarkdownStudioToolbar } from './studio/MarkdownStudioToolbar';
+import { MarkdownStudioBanners, type ViewPaneMode } from './studio/MarkdownStudioBanners';
 
 interface MarkdownStudioProps {
   onSendToLabel: (lines: string[]) => void;
   onToast: (msg: string) => void;
 }
-
-type ViewPaneMode = 'split' | 'source' | 'preview' | 'style';
 
 export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
   onSendToLabel,
@@ -91,8 +80,6 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [autoConvertBanner, setAutoConvertBanner] = useState<{ features: string[]; dismissed: boolean } | null>(null);
   const [convertEnabled, setConvertEnabled] = useState(true);
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Separate persistence effects
   useEffect(() => {
@@ -142,13 +129,11 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
     [customPresets]
   );
 
-  // Validate and import .md / .txt file
   const handleFile = useCallback(
     async (file: File) => {
       setFileError(null);
       const lowerName = file.name.toLowerCase();
-      const hasValidExt = ALLOWED_EXTS.some((ext) => lowerName.endsWith(ext));
-      if (!hasValidExt) {
+      if (!ALLOWED_MD_EXTS.some((ext) => lowerName.endsWith(ext))) {
         setFileError(`Unsupported file type "${file.name}". Upload a .md or .txt file.`);
         return;
       }
@@ -156,7 +141,7 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
         setFileError(`"${file.name}" is empty.`);
         return;
       }
-      if (file.size > MAX_FILE_BYTES) {
+      if (file.size > MAX_MD_FILE_BYTES) {
         setFileError(`"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Maximum supported size is 2.0 MB.`);
         return;
       }
@@ -184,7 +169,6 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
     [onToast]
   );
 
-  // Auto-detect Markdown syntax on paste
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = e.clipboardData.getData('text');
     const det = detectMarkdownSyntax(pasted);
@@ -193,7 +177,6 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
     }
   };
 
-  // Style update handlers (never touch sourceText)
   const handleUpdateContainer = (patch: Partial<ContainerStyleRule>) => {
     setStyleConfig((prev) => ({
       ...prev,
@@ -267,58 +250,13 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
   };
 
   const handleDownloadHtml = () => {
-    const bodyHtml = blocksToSafeHtml(blocks);
-    const safeNum = (v: unknown, fallback: number, min: number, max: number) => {
-      const n = Number(v);
-      return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
-    };
-    const safeBorderStyle = (v: string) =>
-      ['solid', 'dashed', 'dotted', 'double', 'none'].includes(v) ? v : 'none';
-    const safeAlign = (v: string) =>
-      ['left', 'center', 'right', 'justify'].includes(v) ? v : 'left';
-    const safeCssColor = (v: string, fallback: string) =>
-      /^(#[0-9a-fA-F]{3,8}|transparent|rgba?\([\d\s.,%]+\))$/.test((v || '').trim()) ? v.trim() : fallback;
-    const safeFont = (v: string) => escapeHtml(String(v || 'system-ui').replace(/["'\\;{}<>]/g, ''));
-
-    const c = styleConfig.container;
-    const h1 = styleConfig.elements.h1;
-    const body = styleConfig.elements.body;
-    const bq = styleConfig.elements.blockquote;
-    const code = styleConfig.elements.code;
-    const borderStyle = safeBorderStyle(c.borderStyle);
-    const doc = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Styled Markdown Export</title>
-<style>
-  body { margin: 0; padding: 32px 16px; background: #111214; font-family: "${safeFont(c.baseFontFamily)}", system-ui, sans-serif; }
-  article { max-width: ${safeNum(c.maxWidth, 720, 280, 1400)}px; margin: 0 auto; padding: ${safeNum(c.paddingY, 32, 0, 160)}px ${safeNum(c.paddingX, 32, 0, 160)}px; background: ${safeCssColor(c.backgroundColor, '#ffffff')}; border: ${borderStyle === 'none' ? 'none' : `${safeNum(c.borderWidth, 1, 0, 16)}px ${borderStyle} ${safeCssColor(c.borderColor, '#d0d7de')}`}; border-radius: ${safeNum(c.borderRadius, 8, 0, 64)}px; color: ${safeCssColor(body.color, '#18181b')}; }
-  h1 { font-size: ${safeNum(h1.fontSize, 28, 10, 96)}px; font-weight: ${safeNum(h1.fontWeight, 700, 100, 900)}; color: ${safeCssColor(h1.color, '#111214')}; text-align: ${safeAlign(h1.textAlign)}; }
-  p { font-size: ${safeNum(body.fontSize, 15, 10, 48)}px; line-height: ${safeNum(body.lineHeight, 1.6, 1, 3)}; margin-bottom: ${safeNum(c.paragraphGap, 14, 0, 64)}px; }
-  blockquote { border-left: ${safeNum(bq.accentWidth, 3, 0, 16)}px solid ${safeCssColor(bq.accentColor, '#e85d2a')}; padding: ${safeNum(bq.paddingY, 10, 0, 64)}px ${safeNum(bq.paddingX, 14, 0, 64)}px; background: ${safeCssColor(bq.backgroundColor, 'transparent')}; color: ${safeCssColor(bq.color, '#3f3f46')}; margin: ${safeNum(bq.marginTop, 14, 0, 64)}px 0; }
-  pre { background: ${safeCssColor(code.backgroundColor, '#17181c')}; color: ${safeCssColor(code.color, '#eceef2')}; padding: ${safeNum(code.paddingY, 12, 0, 64)}px ${safeNum(code.paddingX, 14, 0, 64)}px; border-radius: ${safeNum(code.borderRadius, 6, 0, 32)}px; overflow-x: auto; font-size: ${safeNum(code.fontSize, 13, 10, 32)}px; }
-  table { width: 100%; border-collapse: collapse; margin: 14px 0; }
-  th, td { border: 1px solid #d0d7de; padding: 8px 10px; }
-</style>
-</head>
-<body><article>${bodyHtml}</article></body>
-</html>`;
+    const doc = buildStyledMarkdownHtml(blocks, styleConfig);
     downloadBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), 'markdown_styled.html');
     onToast('Downloaded styled HTML');
   };
 
   const handlePushToLabel = () => {
-    const lines: string[] = [];
-    for (const b of blocks) {
-      if (b.type === 'heading') lines.push(extractPlainTextFromInline(b.children));
-      else if (b.type === 'paragraph') lines.push(extractPlainTextFromInline(b.children).slice(0, 80));
-      else if (b.type === 'list') {
-        b.items.slice(0, 3).forEach((it) => lines.push(`• ${extractPlainTextFromInline(it).slice(0, 48)}`));
-      }
-      if (lines.length >= 4) break;
-    }
+    const lines = extractLabelLinesFromBlocks(blocks, 4);
     if (lines.length === 0) {
       onToast('Add Markdown content before sending to a label');
       return;
@@ -352,150 +290,33 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
         if (file) handleFile(file);
       }}
     >
-      {/* Sub-toolbar */}
-      <div className="h-11 shrink-0 px-3 lg:px-4 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.txt,text/markdown,text/plain"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="px-2.5 py-1.5 rounded-md bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[12px] text-[#eceef2] flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5 text-[#e85d2a]" />
-            Import .md/.txt
-          </button>
+      <MarkdownStudioToolbar
+        convertEnabled={convertEnabled}
+        desktopSplit={desktopSplit}
+        onImportFile={handleFile}
+        onToggleConvert={() => setConvertEnabled((v) => !v)}
+        onToggleDesktopSplit={() => setDesktopSplit((s) => !s)}
+        onCopyHtml={handleCopySafeHtml}
+        onDownloadHtml={handleDownloadHtml}
+        onPushToLabel={handlePushToLabel}
+      />
 
-          <button
-            type="button"
-            onClick={() => setConvertEnabled((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap transition-colors ${
-              convertEnabled
-                ? 'bg-[#e85d2a]/15 border-[#e85d2a]/60 text-[#f5b49b]'
-                : 'bg-[#1e2026] border-[#2f333d] text-[#98a0ae]'
-            }`}
-          >
-            {convertEnabled ? 'Markdown: On' : 'Plain Text'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDesktopSplit((s) => !s)}
-            className="hidden lg:flex px-2 py-1.5 rounded-md bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[11px] text-[#d5d9e2] items-center gap-1 whitespace-nowrap"
-          >
-            <Columns className="w-3.5 h-3.5" />
-            {desktopSplit ? 'Split View' : 'Preview Only'}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleCopySafeHtml}
-            className="px-2.5 py-1.5 rounded-md bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[11px] text-[#d5d9e2] flex items-center gap-1 whitespace-nowrap"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Copy HTML</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadHtml}
-            className="px-2.5 py-1.5 rounded-md bg-[#1e2026] hover:bg-[#2a2d36] border border-[#2f333d] text-[11px] text-[#d5d9e2] flex items-center gap-1 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Export</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePushToLabel}
-            className="px-2.5 py-1.5 rounded-md bg-[#e85d2a] hover:bg-[#f26c3b] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
-          >
-            <Tag className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Send to Label</span>
-          </button>
-        </div>
-      </div>
-
-      {/* File validation error alert */}
-      {fileError && (
-        <div className="px-4 py-2 bg-[#2a1c1c] border-b border-[#6e3333] text-[12px] text-[#f5b7b7] flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
-            {fileError}
-          </span>
-          <button type="button" onClick={() => setFileError(null)} className="text-[11px] underline">
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Auto-detected Markdown syntax banner */}
-      {autoConvertBanner && !autoConvertBanner.dismissed && (
-        <div className="px-4 py-2 bg-[#1c2028] border-b border-[#323846] text-[12px] text-[#d5d9e2] flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-[#e85d2a]" />
-            Markdown detected: <span className="text-[#eceef2] font-medium">{autoConvertBanner.features.join(', ')}</span>
-          </span>
-          <div className="flex items-center gap-2">
-            {!convertEnabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  setConvertEnabled(true);
-                  setAutoConvertBanner(null);
-                  onToast('Converted to structured elements');
-                }}
-                className="px-2.5 py-0.5 rounded bg-[#e85d2a] text-white text-[11px] font-medium"
-              >
-                Convert now
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAutoConvertBanner({ ...autoConvertBanner, dismissed: true })}
-              className="text-[11px] text-[#98a0ae] hover:text-white"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile View Switcher (< lg) */}
-      <div className="lg:hidden grid grid-cols-3 border-b border-[#292c34] bg-[#141519]">
-        {(
-          [
-            { id: 'source', label: 'Source', icon: FileText },
-            { id: 'preview', label: 'Preview', icon: Eye },
-            { id: 'style', label: 'Style', icon: SlidersHorizontal },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          const active = mobilePane === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setMobilePane(t.id)}
-              className={`h-11 flex items-center justify-center gap-1.5 text-[12px] font-medium border-b-2 transition-colors ${
-                active ? 'border-[#e85d2a] text-white' : 'border-transparent text-[#98a0ae]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      <MarkdownStudioBanners
+        fileError={fileError}
+        autoConvertBanner={autoConvertBanner}
+        convertEnabled={convertEnabled}
+        mobilePane={mobilePane}
+        onDismissFileError={() => setFileError(null)}
+        onEnableConvertFromBanner={() => {
+          setConvertEnabled(true);
+          setAutoConvertBanner(null);
+          onToast('Converted to structured elements');
+        }}
+        onDismissBanner={() =>
+          setAutoConvertBanner((prev) => (prev ? { ...prev, dismissed: true } : null))
+        }
+        onChangeMobilePane={setMobilePane}
+      />
 
       {/* Main Split-Pane Body */}
       <div className="relative flex-1 min-h-0 flex">
@@ -598,6 +419,8 @@ export const MarkdownStudio: React.FC<MarkdownStudioProps> = ({
             }}
             onApplyPreset={(preset) => {
               setStyleConfig(cloneStyleConfig(preset.config));
+              setBlockOverrides({});
+              setSelectedBlockId(null);
               onToast(`Applied "${preset.name}" theme`);
             }}
             onSaveCustomPreset={handleSaveCustomPreset}

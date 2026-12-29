@@ -75,7 +75,11 @@ function toLegacyBorderStyle(style: LinePatternStyle, enabled: boolean): BorderS
  * If rule.decoration exists, missing nested fields are filled safely.
  * Otherwise derives an equivalent decoration from legacy border/accent/fill fields.
  */
-export function resolveElementDecoration(rule: ElementStyleRule, role?: Exclude<StyleTargetKey, 'container'>): ElementDecoration {
+export function resolveElementDecoration(
+  rule: ElementStyleRule,
+  role?: Exclude<StyleTargetKey, 'container'>,
+  containerBg?: string
+): ElementDecoration {
   if (rule.decoration) {
     const d = rule.decoration;
     return createDefaultElementDecoration({
@@ -113,9 +117,10 @@ export function resolveElementDecoration(rule: ElementStyleRule, role?: Exclude<
 
   // Derive cleanly from legacy ElementStyleRule properties
   const pxToMm = (px: number) => Math.round(Math.max(0, (px || 0) * 0.14) * 2) / 2;
+  const containerIsDark = Boolean(containerBg && containerBg !== 'transparent' && hexToLuma(containerBg) < 85);
   const bgLuma = rule.backgroundColor && rule.backgroundColor !== 'transparent' ? hexToLuma(rule.backgroundColor) : 255;
-  const isInvert = rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && bgLuma < 85;
-  const hasShade = rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && !isInvert && bgLuma < 248;
+  const isInvert = !containerIsDark && rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && bgLuma < 85;
+  const hasShade = !containerIsDark && rule.backgroundColor !== 'transparent' && rule.backgroundColor !== '' && !isInvert && bgLuma < 248;
   const hasBorder = rule.borderStyle !== 'none' && (rule.borderWidth || 0) > 0 && role !== 'hr';
   const isHr = role === 'hr';
 
@@ -700,8 +705,34 @@ export const MD_FONT_OPTIONS = [
   'Arial Black',
 ];
 
+export function normalizeStyleConfig(cfg: MarkdownStyleConfig): MarkdownStyleConfig {
+  const c = cfg.container;
+  const normalizedContainer = {
+    ...c,
+    marginX: typeof c.marginX === 'number' ? c.marginX : 0,
+    marginY: typeof c.marginY === 'number' ? c.marginY : 0,
+    textAlign: c.textAlign || 'left',
+    borderSides: resolveBorderSides(c.borderSides),
+    dynamic: c.dynamic ? { ...c.dynamic } : { ...DEFAULT_DYNAMIC_LAYOUT },
+  };
+  const nextElements = { ...cfg.elements } as MarkdownStyleConfig['elements'];
+  for (const key of Object.keys(nextElements) as Array<Exclude<StyleTargetKey, 'container'>>) {
+    const r = nextElements[key];
+    nextElements[key] = {
+      ...r,
+      borderSides: resolveBorderSides(r.borderSides),
+      decoration: resolveElementDecoration(r, key, normalizedContainer.backgroundColor),
+    };
+  }
+  return {
+    ...cfg,
+    container: normalizedContainer,
+    elements: nextElements,
+  };
+}
+
 export function cloneStyleConfig(cfg: MarkdownStyleConfig): MarkdownStyleConfig {
-  return JSON.parse(JSON.stringify(cfg));
+  return normalizeStyleConfig(JSON.parse(JSON.stringify(cfg)) as MarkdownStyleConfig);
 }
 
 export function ruleToInlineStyle(r: Partial<ElementStyleRule>): React.CSSProperties {

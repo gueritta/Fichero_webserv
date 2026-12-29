@@ -11,6 +11,7 @@ export const PRINT_LONG_PRESS_MS = 600;
 export const FIT_LOCK_LONG_PRESS_MS = 550;
 export const ELEMENT_LONG_PRESS_MS = 480;
 export const LONG_PRESS_TOLERANCE_PX = 8;
+export const FLOATING_TOOLBAR_AUTO_HIDE_MS = 1500;
 
 /** Panel sizing bounds (px). */
 export const MIN_BOTTOM_PANEL_HEIGHT_PX = 150;

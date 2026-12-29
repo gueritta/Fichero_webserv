@@ -6,7 +6,36 @@ export const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM; // 32.96 dots/mm
 export const SCREEN_PX_PER_MM = 6;
 export const MM_TO_PT = 72 / 25.4; // ~2.8346 pt/mm
 
-export type DitherMode = 'threshold' | 'floyd';
+export type DitherMode =
+  | 'threshold'
+  | 'floyd'
+  | 'atkinson'
+  | 'sierra-lite'
+  | 'jjn'
+  | 'bayer'
+  | 'halftone'
+  | 'noise';
+
+export type HalftoneDotShape = 'circle' | 'diamond' | 'line';
+
+export interface DitherOptions {
+  /** Error diffusion strength (0..150, default 100) for floyd, atkinson, sierra-lite, jjn. */
+  strength?: number;
+  /** Alternate scan direction on odd rows for error diffusion models. */
+  serpentine?: boolean;
+  /** Bayer matrix size (2, 4, or 8, default 4). */
+  bayerSize?: 2 | 4 | 8;
+  /** Pattern/noise modulation spread (0..150, default 100) for bayer and noise. */
+  spread?: number;
+  /** Halftone screen cell size in dots (2..14, default 5). */
+  dotSize?: number;
+  /** Halftone screen angle in degrees (0..90, default 45). */
+  angleDeg?: number;
+  /** Halftone dot geometry ('circle' | 'diamond' | 'line', default 'circle'). */
+  dotShape?: HalftoneDotShape;
+  /** Deterministic RNG seed for reproducible noise dithering (default 1337). */
+  seed?: number;
+}
 export type ElementType = 'text' | 'counter' | 'shape' | 'barcode' | 'image' | 'markdown' | 'svg';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
 export type ShapeDash = 'solid' | 'dashed' | 'dotted' | 'dashdot' | 'none';
@@ -14,7 +43,7 @@ export type BarcodeFormat = 'code128' | 'code39' | 'ean13' | 'ean8' | 'upca' | '
 export type TextAlign = 'left' | 'center' | 'right';
 export type VerticalAlign = 'top' | 'middle' | 'bottom';
 export type ImageFilterPreset = 'none' | 'bw' | 'sharpen' | 'posterize';
-export type ImageToolTab = 'transform' | 'crop' | 'adjust' | 'filter' | 'divide' | 'more';
+export type ImageToolTab = 'transform' | 'crop' | 'cutout' | 'adjust' | 'filter' | 'more';
 export type SvgColorMode = 'auto' | 'fill-only' | 'stroke-only' | 'outline';
 
 export type CurvePoint = [number, number]; // normalized [in, out] in [0, 1]
@@ -66,6 +95,33 @@ export interface ImageCrop {
   h: number;
 }
 
+export type ImageCutoutPreset =
+  | 'none'
+  | 'rect'
+  | 'rounded'
+  | 'circle'
+  | 'trapezoid'
+  | 'triangle'
+  | 'diamond'
+  | 'hexagon';
+
+export interface CutoutPoint {
+  x: number; // normalized [0..1] in element display-box space
+  y: number;
+}
+
+export interface ImageCutout {
+  shape: ImageCutoutPreset;
+  /** Normalized polygon vertices [0..1] in element box space (drives live free-form editing & MD text wrap). */
+  points?: CutoutPoint[];
+  /** Corner radius ratio (0..0.5 of min side) when shape === 'rounded'. */
+  radius?: number;
+  /** Keep inside of the shape ('keep') or punch a hole out ('punch'). Defaults to 'keep'. */
+  mode?: 'keep' | 'punch';
+  /** Optional solid thermal outline stroke width along the cutout edge (mm). */
+  outlineMm?: number;
+}
+
 export interface ImageDivideConfig {
   enabled: boolean;
   mode: 'grid' | 'tileSize';
@@ -90,6 +146,7 @@ export interface ImageTextOverlay {
 export interface ImageAdjustments {
   curve: CurvePoint[];
   dither?: 'inherit' | DitherMode;
+  ditherOptions?: DitherOptions;
   thresholdBias?: number; // -60..+60
   filter?: ImageFilterPreset;
   fit?: 'contain' | 'cover' | 'stretch';
@@ -194,6 +251,7 @@ export interface ImageElement extends BaseElement {
   naturalW: number;
   naturalH: number;
   crop?: ImageCrop;
+  cutout?: ImageCutout;
   mask?: string; // PNG data URL where opaque encodes erased alpha
   image: ImageAdjustments;
 }
