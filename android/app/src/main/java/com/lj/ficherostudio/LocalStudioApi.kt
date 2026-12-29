@@ -35,7 +35,7 @@ object LocalStudioApi {
     private const val MAX_WIDTH_MM = 210
     private const val MAX_LABEL_HEIGHT_MM = 400
     private const val MAX_WIDTH_DOTS = 1648
-    private const val DOTS_PER_MM = MAX_WIDTH_DOTS.toDouble() / MAX_WIDTH_MM
+    private const val DOTS_PER_MM = 203.0 / 25.4
     private val SAFE_FILENAME = Regex("^[a-f0-9]{64}\\.(png|jpg|jpeg|webp|gif|ttf|otf|woff2)$")
     private val HASH_RE = Regex("^[a-f0-9]{64}$")
 

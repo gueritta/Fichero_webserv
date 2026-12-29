@@ -227,8 +227,7 @@ export class PrinterClient {
   }
 
   /** Send raw 1-bit pages (base64 bitmap, wBytes, height) to whichever backend is active.
-   *  `density` is the head burn level (0..5) for the bridge; omitted leaves the
-   *  printer's register alone. Web Bluetooth has no density packet here. */
+   *  `density` is the head burn level (0..5); omitted leaves the printer's register alone. */
   async sendPages(
     pages: Array<[string, number, number]>,
     copies = 1,
@@ -236,7 +235,7 @@ export class PrinterClient {
   ): Promise<{ ok: boolean; pages: number; error: string }> {
     if (!this.choice) await this.detect();
     if (this.choice?.kind === 'webble') {
-      return this.webble.printPages(pages, copies);
+      return this.webble.printPages(pages, copies, density);
     }
     const base = normalizeBridgeUrl(this.choice?.bridgeUrl || '');
     if (!base) return { ok: false, pages: 0, error: 'No bridge URL configured.' };

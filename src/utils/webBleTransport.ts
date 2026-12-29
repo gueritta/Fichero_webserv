@@ -13,7 +13,7 @@
  */
 
 import { KNOWN_PRINTER_PREFIXES } from '../constants/machineConfig';
-import { DOTS_PER_MM } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_BYTES, MAX_WIDTH_DOTS } from '../types/studio';
 
 export const WEB_BLE_ERROR = {
   NOT_SUPPORTED: 'Web Bluetooth is not available in this browser.',
@@ -836,7 +836,11 @@ export class WebBleTransport {
   }
 
   /** pages: [base64(raw_bitmap), wBytes, height]; builds the GS v 0 header. */
-  async printPages(pages: Array<[string, number, number]>, copies = 1): Promise<{ ok: boolean; pages: number; error: string }> {
+  async printPages(
+    pages: Array<[string, number, number]>,
+    copies = 1,
+    density?: number
+  ): Promise<{ ok: boolean; pages: number; error: string }> {
     if (!this.isConnected()) return { ok: false, pages: 0, error: WEB_BLE_ERROR.NOT_CONNECTED };
     this.printing = true;
     try {
@@ -847,10 +851,21 @@ export class WebBleTransport {
       }));
       for (const p of decoded) {
         if (p.wBytes <= 0 || p.height <= 0) throw new Error('bad raster geometry');
+        if (p.wBytes > MAX_WIDTH_BYTES) {
+          throw new Error(
+            `Refused raster width ${p.wBytes} B (${p.wBytes * 8} dots) — exceeds FICHERO_6181 max ${MAX_WIDTH_BYTES} B (${MAX_WIDTH_DOTS} dots)`
+          );
+        }
         if (p.bitmap.length < p.wBytes * p.height) throw new Error('raster is short');
       }
 
       let okAll = true;
+      let errorFrameHex: string | null = null;
+      const hwDensity =
+        typeof density === 'number' && Number.isFinite(density)
+          ? Math.max(0, Math.min(5, Math.round(density)))
+          : null;
+
       for (let c = 0; c < Math.max(1, copies); c++) {
         for (const p of decoded) {
           const header = new Uint8Array([
@@ -875,6 +890,14 @@ export class WebBleTransport {
           await new Promise((r) => setTimeout(r, 150));
           await this.writeBytes(new Uint8Array([0x10, 0xff, 0x10, 0x03, 0x01])); // paper type: label
           await new Promise((r) => setTimeout(r, 50));
+          if (hwDensity !== null) {
+            await this.writeBytes(
+              new Uint8Array([0x10, 0xff, 0x10, 0x00, hwDensity]),
+              false,
+              `Density D=${hwDensity}`
+            );
+            await new Promise((r) => setTimeout(r, 50));
+          }
           await this.writeBytes(job, true);                      // credit-gated raster
           await new Promise((r) => setTimeout(r, 500));
           await this.writeBytes(new Uint8Array([0x1b, 0x4a, 0x50])); // feed
@@ -882,16 +905,38 @@ export class WebBleTransport {
           // bridge.py: wait up to 10 s for the `aa`/OK ack, retry stop once.
           let acked = await this.waitAck(10000);
           if (!acked) {
+            if (this.replyBuf.length > 0 && this.replyBuf[0] === 0xff && !errorFrameHex) {
+              errorFrameHex = this.replyBuf
+                .slice(0, 6)
+                .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+                .join(' ');
+            }
             this.replyBuf = [];
             await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x45])); // stop again
             acked = await this.waitAck(8000);
           }
 
-          if (!acked) okAll = false;
+          if (!acked) {
+            okAll = false;
+            if (this.replyBuf.length > 0 && this.replyBuf[0] === 0xff && !errorFrameHex) {
+              errorFrameHex = this.replyBuf
+                .slice(0, 6)
+                .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+                .join(' ');
+            }
+          }
           if (this.discarded) okAll = false;
         }
       }
-      return { ok: okAll, pages: decoded.length * Math.max(1, copies), error: okAll ? '' : 'printer did not ack (no AA/OK)' };
+      return {
+        ok: okAll,
+        pages: decoded.length * Math.max(1, copies),
+        error: okAll
+          ? ''
+          : errorFrameHex
+          ? `printer returned error frame (${errorFrameHex})`
+          : 'printer did not ack (no AA/OK)',
+      };
     } catch (e) {
       return { ok: false, pages: 0, error: e instanceof Error ? e.message : String(e) };
     } finally {
@@ -1023,6 +1068,15 @@ export class WebBleTransport {
     }
     if (this.printing) {
       return { ok: false, error: 'Printer is busy with another operation.' };
+    }
+    if (payload.length >= 8 && payload[0] === 0x1d && payload[1] === 0x76 && payload[2] === 0x30) {
+      const rawWBytes = payload[4] | (payload[5] << 8);
+      if (rawWBytes > MAX_WIDTH_BYTES) {
+        return {
+          ok: false,
+          error: `Refused raw GS v 0 width ${rawWBytes} B (${rawWBytes * 8} dots) — exceeds FICHERO_6181 max ${MAX_WIDTH_BYTES} B (${MAX_WIDTH_DOTS} dots)`,
+        };
+      }
     }
     const envelope = Boolean(options?.envelope);
     this.printing = true;

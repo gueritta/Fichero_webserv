@@ -532,6 +532,7 @@ export function useElementActions({
           speed: preset.speed,
           dither: preset.dither,
           bleed: preset.bleed,
+          borderless: Boolean(preset.borderless),
           nup: { ...preset.nup },
         },
         `Preset: ${preset.name}`
@@ -650,6 +651,7 @@ export function useElementActions({
         speed: scene.speed,
         dither: scene.dither,
         bleed: scene.bleed,
+        borderless: Boolean(scene.borderless),
         nup: { ...scene.nup },
         builtin: false,
         createdAt: Date.now(),

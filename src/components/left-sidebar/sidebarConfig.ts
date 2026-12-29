@@ -1,5 +1,5 @@
 import type { LeftTab } from '../../types/studio';
-import { MAX_WIDTH_MM } from '../../types/studio';
+import { MAX_BORDERLESS_MM, MAX_WIDTH_MM } from '../../types/studio';
 import { MAX_LABEL_HEIGHT_MM } from '../../constants/studioConfig';
 
 export const SIDEBAR_TABS: readonly { id: LeftTab; label: string }[] = [
@@ -10,7 +10,8 @@ export const SIDEBAR_TABS: readonly { id: LeftTab; label: string }[] = [
   { id: 'queue', label: 'Queue' },
 ];
 
-export const LABEL_PRESETS: readonly { label: string; w: number; h: number }[] = [
+export const LABEL_PRESETS: readonly { label: string; w: number; h: number; borderless?: boolean }[] = [
+  { label: '216mm · 1648d', w: MAX_BORDERLESS_MM, h: 80, borderless: true },
   { label: '210×297 · 7.45m', w: 210, h: 297 },
   { label: '57×80 · 18m', w: 57, h: 80 },
   { label: '50×40', w: 50, h: 40 },

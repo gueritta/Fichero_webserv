@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { LabelScene } from '../types/studio';
-import { DOTS_PER_MM, MAX_WIDTH_MM } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_DOTS, MAX_WIDTH_MM } from '../types/studio';
 import { renderScene } from '../engine/thermalEngine';
 import { MAX_RECOMMENDED_ROLL_M } from './printPresets';
 
@@ -104,7 +104,7 @@ export function computeSplitPlan(
     totalRollMm,
     totalRollM,
     exceedsRollLimit: totalRollM > MAX_RECOMMENDED_ROLL_M,
-    stripWidthDots: Math.max(8, Math.round(pageW * DOTS_PER_MM)),
+    stripWidthDots: Math.min(MAX_WIDTH_DOTS, Math.max(8, Math.round(pageW * DOTS_PER_MM))),
     stripHeightDots: Math.max(8, Math.round(stripHeightMm * DOTS_PER_MM)),
   };
 }
@@ -117,6 +117,7 @@ export async function renderSplitStrips(
     serialNumber?: string | null;
     targetDpi?: number;
     skipContactSheet?: boolean;
+    maxWidthDots?: number;
   } = {}
 ): Promise<{
   strips: SplitStrip[];
@@ -143,6 +144,10 @@ export async function renderSplitStrips(
       stripSafety = Math.min(stripSafety, Math.sqrt(MAX_MASTER_CANVAS_PIXELS / stripPx));
     }
 
+    if (options.maxWidthDots && options.maxWidthDots > 0 && stripRawW > options.maxWidthDots) {
+      stripSafety = Math.min(stripSafety, options.maxWidthDots / stripRawW);
+    }
+
     const effScaleFactor = desiredScaleFactor * stripSafety;
     const effectiveDpi = Math.round(dpiMultiplier * stripSafety * NATIVE_DPI);
     const stripSceneW = scene.label.w / plan.splitCount;
@@ -154,6 +159,7 @@ export async function renderSplitStrips(
         copyIndex: options.copyIndex ?? 0,
         serialNumber: options.serialNumber ?? null,
         skipInkLayer: true,
+        maxWidthDots: options.maxWidthDots,
         region: {
           xMm: i * stripSceneW,
           yMm: 0,
@@ -188,6 +194,13 @@ export async function renderSplitStrips(
     safetyFactor = Math.min(safetyFactor, Math.sqrt(MAX_MASTER_CANVAS_PIXELS / rawPixels));
   }
 
+  if (options.maxWidthDots && options.maxWidthDots > 0) {
+    const maxMasterW = options.maxWidthDots * plan.splitCount;
+    if (rawW * safetyFactor > maxMasterW) {
+      safetyFactor = Math.min(safetyFactor, maxMasterW / rawW);
+    }
+  }
+
   const downscaled = safetyFactor < 0.999;
   const effScaleFactor = desiredScaleFactor * safetyFactor;
   const effectiveDpi = Math.round(dpiMultiplier * safetyFactor * NATIVE_DPI);
@@ -197,6 +210,7 @@ export async function renderSplitStrips(
     copyIndex: options.copyIndex ?? 0,
     serialNumber: options.serialNumber ?? null,
     skipInkLayer: Boolean(options.skipContactSheet),
+    maxWidthDots: options.maxWidthDots ? options.maxWidthDots * plan.splitCount : undefined,
   });
 
   const masterCanvas = master.canvas;
@@ -204,6 +218,7 @@ export async function renderSplitStrips(
   const masterH = masterCanvas.height;
 
   const targetStripW = Math.max(8, Math.round(masterW / plan.splitCount));
+  const capStripW = options.maxWidthDots && options.maxWidthDots > 0 ? options.maxWidthDots : Infinity;
   const strips: SplitStrip[] = [];
 
   for (let i = 0; i < plan.splitCount; i++) {
@@ -212,7 +227,7 @@ export async function renderSplitStrips(
     const sw = Math.max(1, nextSx - sx);
 
     const stripCanvas = document.createElement('canvas');
-    stripCanvas.width = i === plan.splitCount - 1 ? sw : targetStripW;
+    stripCanvas.width = Math.min(capStripW, i === plan.splitCount - 1 ? sw : targetStripW);
     stripCanvas.height = masterH;
     const ctx = stripCanvas.getContext('2d')!;
     ctx.fillStyle = '#ffffff';

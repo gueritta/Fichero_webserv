@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DOTS_PER_MM,
+  MAX_WIDTH_DOTS,
   type FontRef,
   type HistoryNode,
   type ImageElement,
@@ -236,15 +237,24 @@ export function useAssetAndPreview({
         setSelectedHistogram(res.histogram);
         setElementWarnings(res.warnings || {});
 
-        const wBytes = Math.ceil(res.widthDots / 8);
+        const rawNativeW = res.widthDots;
+        const rawNativeH = res.heightDots;
+        const printNativeW = renderSceneInput.borderless
+          ? MAX_WIDTH_DOTS
+          : Math.min(MAX_WIDTH_DOTS, rawNativeW);
+        const printNativeH =
+          rawNativeW > 0 && printNativeW !== rawNativeW
+            ? Math.max(16, Math.round(rawNativeH * (printNativeW / rawNativeW)))
+            : rawNativeH;
+        const wBytes = Math.ceil(printNativeW / 8);
         const gsEst = encodeGsV0(res.canvas);
         setPacketTelemetry({
           ts: Date.now(),
-          label: `${renderSceneInput.label.w}×${renderSceneInput.label.h} mm (${preset.label} ${settledScale.toFixed(1)}×)`,
-          widthDots: res.widthDots,
-          heightDots: res.heightDots,
+          label: `${renderSceneInput.borderless ? 'Borderless 1648d' : `${renderSceneInput.label.w}×${renderSceneInput.label.h} mm`} (${preset.label} ${settledScale.toFixed(1)}×)`,
+          widthDots: printNativeW,
+          heightDots: printNativeH,
           wBytes,
-          totalBytes: Math.round((res.widthDots * res.heightDots) / 8),
+          totalBytes: Math.round((printNativeW * printNativeH) / 8),
           durationMs,
           inkCoveragePct: estimateInkCoveragePct(res.canvas),
           density: renderSceneInput.density,
@@ -252,7 +262,7 @@ export function useAssetAndPreview({
           commands: [
             { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(renderSceneInput.density) },
             { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(renderSceneInput.speed) },
-            { name: 'GS v 0 header (full-res)', hex: buildGsV0HeaderHex(wBytes, res.heightDots) },
+            { name: 'GS v 0 header (full-res)', hex: buildGsV0HeaderHex(wBytes, printNativeH) },
           ],
           rasterHexHead: formatHex(gsEst.bytes, 48),
         });

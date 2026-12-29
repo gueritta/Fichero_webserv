@@ -63,6 +63,10 @@ export async function renderScene(
     region?: { xMm: number; yMm: number; wMm: number; hMm: number };
     /** Skip building the transparent #ink preview overlay canvas to halve RAM during high-DPI export. */
     skipInkLayer?: boolean;
+    /** Force output pixel width (e.g. 1648 dots for borderless full-width) via uniform scale. */
+    targetWidthDots?: number;
+    /** Hard upper cap on output pixel width (uniformly shrinks if nominal width exceeds cap). */
+    maxWidthDots?: number;
   } = {}
 ): Promise<RenderResult> {
   const scaleFactor = options.scaleFactor ?? 0.5;
@@ -71,15 +75,35 @@ export async function renderScene(
   const isDraft = Boolean(options.isDraft);
   const region = options.region;
   const skipInkLayer = Boolean(options.skipInkLayer);
-  const effScale = DOTS_PER_MM * scaleFactor;
+  const baseScale = DOTS_PER_MM * scaleFactor;
   const warnings: Record<string, string[]> = {};
 
-  const renderSingleLabel = async (wMm: number, hMm: number) => {
+  const computeEffScale = (nomWMm: number): { effScale: number; fitFactor: number; exactWPx: number } => {
+    const rawWPx = Math.max(16, Math.round(nomWMm * baseScale));
+    let desiredWPx = options.targetWidthDots && options.targetWidthDots > 0
+      ? Math.max(16, Math.round(options.targetWidthDots))
+      : rawWPx;
+    if (options.maxWidthDots && options.maxWidthDots > 0) {
+      desiredWPx = Math.min(desiredWPx, Math.max(16, Math.round(options.maxWidthDots)));
+    }
+    if (desiredWPx === rawWPx) {
+      return { effScale: baseScale, fitFactor: 1, exactWPx: rawWPx };
+    }
+    const fitFactor = desiredWPx / Math.max(1, nomWMm * baseScale);
+    return { effScale: baseScale * fitFactor, fitFactor, exactWPx: desiredWPx };
+  };
+
+  const renderSingleLabel = async (
+    wMm: number,
+    hMm: number,
+    overrideScale?: { effScale: number; fitFactor: number; exactWPx?: number }
+  ) => {
     const outWMm = region ? region.wMm : wMm;
     const outHMm = region ? region.hMm : hMm;
+    const { effScale, fitFactor, exactWPx } = overrideScale ?? computeEffScale(outWMm);
     const offsetX = region ? region.xMm * effScale : 0;
     const offsetY = region ? region.yMm * effScale : 0;
-    const wPx = Math.max(16, Math.round(outWMm * effScale));
+    const wPx = overrideScale?.exactWPx ?? exactWPx ?? Math.max(16, Math.round(outWMm * effScale));
     const hPx = Math.max(16, Math.round(outHMm * effScale));
     const canvas = document.createElement('canvas');
     canvas.width = wPx;
@@ -384,7 +408,7 @@ export async function renderScene(
     ditherImageData(fullImg, 'threshold', scene.density, 0);
     ctx.putImageData(fullImg, 0, 0);
 
-    return { canvas, fullImg, histogram };
+    return { canvas, fullImg, histogram, fitFactor };
   };
 
   if (scene.nup?.enabled) {
@@ -397,18 +421,23 @@ export async function renderScene(
 
     const sheetWmm = Math.min(MAX_WIDTH_MM, cols * tileW + (cols - 1) * gutter);
     const sheetHmm = Math.min(MAX_LABEL_HEIGHT_MM, rows * tileH + (rows - 1) * gutter);
+    const sheetScaleInfo = computeEffScale(sheetWmm);
+    const sheetEffScale = sheetScaleInfo.effScale;
 
-    const { canvas: tileCanvas, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
+    const { canvas: tileCanvas, histogram } = await renderSingleLabel(scene.label.w, scene.label.h, {
+      effScale: sheetEffScale,
+      fitFactor: sheetScaleInfo.fitFactor,
+    });
     const sheetCanvas = document.createElement('canvas');
-    sheetCanvas.width = Math.max(16, Math.round(sheetWmm * effScale));
-    sheetCanvas.height = Math.max(16, Math.round(sheetHmm * effScale));
+    sheetCanvas.width = sheetScaleInfo.exactWPx;
+    sheetCanvas.height = Math.max(16, Math.round(sheetHmm * sheetEffScale));
     const sCtx = sheetCanvas.getContext('2d')!;
     sCtx.fillStyle = '#ffffff';
     sCtx.fillRect(0, 0, sheetCanvas.width, sheetCanvas.height);
 
-    const twPx = Math.round(tileW * effScale);
-    const thPx = Math.round(tileH * effScale);
-    const gPx = Math.round(gutter * effScale);
+    const twPx = Math.round(tileW * sheetEffScale);
+    const thPx = Math.round(tileH * sheetEffScale);
+    const gPx = Math.round(gutter * sheetEffScale);
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -420,8 +449,8 @@ export async function renderScene(
 
         if (nup.cutLines) {
           sCtx.strokeStyle = '#000000';
-          sCtx.lineWidth = Math.max(1, Math.round(0.15 * effScale));
-          sCtx.setLineDash([Math.max(4, Math.round(1.2 * effScale)), Math.max(4, Math.round(1.2 * effScale))]);
+          sCtx.lineWidth = Math.max(1, Math.round(0.15 * sheetEffScale));
+          sCtx.setLineDash([Math.max(4, Math.round(1.2 * sheetEffScale)), Math.max(4, Math.round(1.2 * sheetEffScale))]);
           sCtx.strokeRect(dx, dy, twPx, thPx);
           sCtx.setLineDash([]);
         }
@@ -438,15 +467,15 @@ export async function renderScene(
     return {
       canvas: sheetCanvas,
       inkCanvas: skipInkLayer ? emptyInk() : buildInkLayerFromMono(sheetCanvas),
-      widthDots: Math.round(sheetWmm * DOTS_PER_MM),
-      heightDots: Math.round(sheetHmm * DOTS_PER_MM),
+      widthDots: Math.round(sheetWmm * DOTS_PER_MM * sheetScaleInfo.fitFactor),
+      heightDots: Math.round(sheetHmm * DOTS_PER_MM * sheetScaleInfo.fitFactor),
       isContactSheet: false,
       histogram,
       warnings,
     };
   }
 
-  const { canvas, fullImg, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
+  const { canvas, fullImg, histogram, fitFactor } = await renderSingleLabel(scene.label.w, scene.label.h);
   const inkCanvas = skipInkLayer
     ? (() => {
         const c = document.createElement('canvas');
@@ -458,8 +487,8 @@ export async function renderScene(
   return {
     canvas,
     inkCanvas,
-    widthDots: Math.round((region ? region.wMm : scene.label.w) * DOTS_PER_MM),
-    heightDots: Math.round((region ? region.hMm : scene.label.h) * DOTS_PER_MM),
+    widthDots: Math.round((region ? region.wMm : scene.label.w) * DOTS_PER_MM * fitFactor),
+    heightDots: Math.round((region ? region.hMm : scene.label.h) * DOTS_PER_MM * fitFactor),
     isContactSheet: false,
     histogram,
     warnings,

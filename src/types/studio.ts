@@ -1,9 +1,13 @@
 import type { ElementDecoration, MarkdownStyleConfig, StyleTargetKey } from '../markdown/types';
 
 export const MAX_WIDTH_MM = 210;
+export const HEAD_WIDTH_MM = 216; // Physical FICHERO_6181 thermal head width (mm)
 export const NATIVE_PRINTER_DPI = 203;
-export const DOTS_PER_MM = NATIVE_PRINTER_DPI / 25.4; // ~7.9921 dots/mm (203 DPI)
-export const MAX_WIDTH_DOTS = Math.round(MAX_WIDTH_MM * DOTS_PER_MM); // 1678 dots @ 203 DPI
+export const DOTS_PER_MM = NATIVE_PRINTER_DPI / 25.4; // ~7.9921 dots/mm (true 203 DPI pitch)
+export const MAX_WIDTH_DOTS = 1648; // Hard FICHERO_6181 head width — NEVER exceed (1678 locks up head!)
+export const MAX_SAFE_DOTS = MAX_WIDTH_DOTS;
+export const MAX_WIDTH_BYTES = MAX_WIDTH_DOTS / 8; // 206 bytes/row (CE 00 in GS v 0)
+export const MAX_BORDERLESS_MM = Math.floor((MAX_WIDTH_DOTS / DOTS_PER_MM) * 10) / 10; // 206.2 mm = exact 1648 dots
 export const SCREEN_PX_PER_MM = 6;
 export const MM_TO_PT = 72 / 25.4; // ~2.8346 pt/mm
 
@@ -336,6 +340,8 @@ export interface LabelScene {
     h: number; // mm (10..400)
   };
   bleed: boolean;
+  /** Full-width 1648-dot (206 B/row, 216 mm head) edge-to-edge borderless raster print mode. */
+  borderless?: boolean;
   dither: DitherMode;
   density: number; // 1..10 (10 FF 10 00 <d>)
   speed: number; // 1..5 (10 FF 40)
@@ -441,6 +447,7 @@ export interface SheetPreset {
   speed: number;
   dither: DitherMode;
   bleed: boolean;
+  borderless?: boolean;
   nup: NupConfig;
   builtin?: boolean;
   createdAt: number;

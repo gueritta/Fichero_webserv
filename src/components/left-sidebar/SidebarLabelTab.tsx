@@ -1,7 +1,7 @@
 import React from 'react';
 import { Database, Scissors } from 'lucide-react';
 import type { DitherMode, LabelScene, ServerAssetRecord } from '../../types/studio';
-import { DOTS_PER_MM } from '../../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_BYTES, MAX_WIDTH_DOTS } from '../../types/studio';
 import { DITHER_MODELS } from '../../engine/thermal/dithering';
 import {
   DENSITY_RANGE,
@@ -33,6 +33,13 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
 }) => {
   const densitySpeedWarn = scene.density >= 8 && scene.speed <= 2;
   const faintWarn = scene.density <= 3 && scene.speed >= 4;
+  const rawWDots = Math.round(scene.label.w * DOTS_PER_MM);
+  const rawHDots = Math.round(scene.label.h * DOTS_PER_MM);
+  const printWDots = scene.borderless ? MAX_WIDTH_DOTS : Math.min(MAX_WIDTH_DOTS, rawWDots);
+  const printHDots =
+    rawWDots > 0 && printWDots !== rawWDots
+      ? Math.max(16, Math.round(rawHDots * (printWDots / rawWDots)))
+      : rawHDots;
 
   return (
     <div className="space-y-5">
@@ -40,7 +47,7 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
         <div className="flex items-center justify-between">
           <span className="text-[12px] font-medium text-[#eceef2]">Dimensions</span>
           <span className="text-[10px] font-mono tabular-nums text-[#7f8796]">
-            {Math.round(scene.label.w * DOTS_PER_MM)}×{Math.round(scene.label.h * DOTS_PER_MM)} dots
+            {printWDots}×{printHDots}d · {Math.ceil(printWDots / 8)} B
           </span>
         </div>
 
@@ -90,13 +97,27 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
             <button
               key={p.label}
               type="button"
-              onClick={() => onUpdateScene({ label: { w: p.w, h: p.h } }, `Preset ${p.label} mm`)}
-              className="min-h-[36px] py-1.5 rounded-md bg-[#111214] hover:bg-[#1e2026] border border-[#262932] text-[11px] font-mono text-[#98a0ae] hover:text-[#eceef2]"
+              onClick={() =>
+                onUpdateScene(
+                  {
+                    label: { w: p.w, h: p.h },
+                    borderless: Boolean(p.borderless),
+                    ...(p.borderless ? { bleed: false } : {}),
+                  },
+                  `Preset ${p.label}`
+                )
+              }
+              className="min-h-[36px] py-1.5 px-1.5 rounded-md bg-[#111214] hover:bg-[#1e2026] border border-[#262932] text-[11px] font-mono text-[#98a0ae] hover:text-[#eceef2] truncate"
             >
-              {p.label} mm
+              {p.label.includes('mm') ? p.label : `${p.label} mm`}
             </button>
           ))}
         </div>
+        {rawWDots > MAX_WIDTH_DOTS && !scene.borderless && (
+          <p className="text-[10px] text-[#8e96a6] leading-snug">
+            Print width is safely fit to {MAX_WIDTH_DOTS} dots ({MAX_WIDTH_BYTES} B/row max for 216 mm head).
+          </p>
+        )}
       </div>
 
       {/* Print Quality (FR-1 Density + FR-11 Speed) */}
@@ -169,6 +190,26 @@ export const SidebarLabelTab: React.FC<SidebarLabelTabProps> = ({
               type="checkbox"
               checked={scene.bleed}
               onChange={(e) => onUpdateScene({ bleed: e.target.checked })}
+              className="accent-[#e85d2a]"
+            />
+          </label>
+          <label
+            className="flex items-center justify-between text-[#d5d9e2] cursor-pointer"
+            title="Stretch print output edge-to-edge across the full 1648-dot (206 B/row · 216 mm) print head with zero margin padding"
+          >
+            <span>Borderless ({MAX_WIDTH_DOTS}d · {MAX_WIDTH_BYTES} B)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(scene.borderless)}
+              onChange={(e) =>
+                onUpdateScene(
+                  {
+                    borderless: e.target.checked,
+                    ...(e.target.checked ? { bleed: false } : {}),
+                  },
+                  e.target.checked ? 'Enable borderless 1648d' : 'Disable borderless'
+                )
+              }
               className="accent-[#e85d2a]"
             />
           </label>

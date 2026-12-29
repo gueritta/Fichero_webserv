@@ -361,11 +361,53 @@ export const BleTerminalPane: React.FC<BleTerminalPaneProps> = ({ onToast }) => 
     pushHistory(rawInput.trim());
   };
 
-  const handleTriggerProbe = (probe: QuickProbeConfig) => {
+  const handleTriggerProbe = async (probe: QuickProbeConfig) => {
+    if (probe.kind === 'test-stripe-1648x16') {
+      const wBytes = 206; // 1648 dots / 8 = 0x00CE
+      const rows = 16;
+      const bitmap = new Uint8Array(wBytes * rows);
+      for (let r = 0; r < rows; r++) {
+        const rowOff = r * wBytes;
+        if (r < 3 || r >= rows - 3) {
+          bitmap.fill(0xff, rowOff, rowOff + wBytes);
+        } else {
+          bitmap[rowOff] = 0xc0; // leftmost 2 edge dots solid
+          bitmap[rowOff + wBytes - 1] = 0x03; // rightmost 2 edge dots solid
+          for (let c = 1; c < wBytes - 1; c++) {
+            bitmap[rowOff + c] = r % 2 === 0 ? 0xaa : 0x55;
+          }
+        }
+      }
+      const header = [0x1d, 0x76, 0x30, 0x00, wBytes & 0xff, (wBytes >> 8) & 0xff, rows & 0xff, (rows >> 8) & 0xff];
+      if (connected) {
+        let bin = '';
+        for (let i = 0; i < bitmap.length; i++) bin += String.fromCharCode(bitmap[i]);
+        const b64 = btoa(bin);
+        setBusy(true);
+        try {
+          const res = await printerClient.sendPages([[b64, wBytes, rows]], 1);
+          if (!res.ok) {
+            setInputErr(res.error || '1648×16 stripe failed');
+            notify(res.error || '1648×16 stripe failed');
+          } else {
+            notify('Sent 1648×16 borderless test stripe (206 B/row)');
+          }
+        } finally {
+          setBusy(false);
+        }
+      } else {
+        setRawInput(probe.hex);
+        setInputMode('hex');
+        setEnvelope(false);
+        appendSynthetic('tx', header, `${probe.label} (206 B/row preview)`);
+      }
+      return;
+    }
+
     const parsed = parseComposerInput(probe.hex, 'hex');
     if (!parsed.ok) return;
     if (connected) {
-      sendBytes(parsed.bytes, {
+      await sendBytes(parsed.bytes, {
         envelope: Boolean(probe.envelope),
         note: probe.label,
         historyLabel: probe.hex,

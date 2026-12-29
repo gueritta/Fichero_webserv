@@ -3,7 +3,7 @@ import {
   LOW_BATTERY_THRESHOLD_MAX,
   LOW_BATTERY_THRESHOLD_MIN,
 } from '../constants/machineConfig';
-import { DitherMode, LabelScene, PreviewQuality, PrinterStatus, PrintJob, SceneElement, Snippet } from '../types/studio';
+import { DitherMode, LabelScene, MAX_BORDERLESS_MM, PreviewQuality, PrinterStatus, PrintJob, SceneElement, Snippet } from '../types/studio';
 import { normalizeDitherMode } from '../engine/thermal/dithering';
 
 export const STORAGE_KEYS = {
@@ -135,6 +135,7 @@ export function createDefaultScene(): LabelScene {
   return {
     label: { w: 50, h: 40 },
     bleed: false,
+    borderless: false,
     dither: loadDefaultDither(),
     density: 6,
     speed: 3,
@@ -536,6 +537,7 @@ const DEFAULT_NUP = {
 };
 
 export const BUILTIN_SHEET_PRESETS: Array<import('../types/studio').SheetPreset> = [
+  { id: 'sp_borderless_216', name: 'Borderless 216mm (1648d)', w: MAX_BORDERLESS_MM, h: 80, rollLengthM: 7.45, density: 6, speed: 3, dither: 'floyd', bleed: false, borderless: true, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_210x7450', name: 'Roll 210mm × 7.45m', w: 210, h: 297, rollLengthM: 7.45, density: 5, speed: 3, dither: 'floyd', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_57x18000', name: 'Roll 57mm × 18m', w: 57, h: 80, rollLengthM: 18, density: 6, speed: 3, dither: 'threshold', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_50x40', name: 'Shipping 50×40', w: 50, h: 40, density: 6, speed: 3, dither: 'threshold', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },

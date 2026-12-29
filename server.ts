@@ -22,7 +22,7 @@ const MAX_SCENE_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_WIDTH_MM = 210;
 const MAX_LABEL_HEIGHT_MM = 400;
 const MAX_WIDTH_DOTS = 1648;
-const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM;
+const DOTS_PER_MM = 203 / 25.4;
 
 const SAFE_FILENAME_RE = /^[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|ttf|otf|woff2)$/;
 

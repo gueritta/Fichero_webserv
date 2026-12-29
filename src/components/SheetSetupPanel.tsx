@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { BookmarkPlus, Database, Scissors, Trash2, Upload, X } from 'lucide-react';
 import type { DitherMode, FontRef, LabelScene, RollTrackerState, ServerAssetRecord, SheetPreset } from '../types/studio';
-import { DOTS_PER_MM, MAX_WIDTH_MM } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_BYTES, MAX_WIDTH_DOTS, MAX_WIDTH_MM } from '../types/studio';
 import { MAX_LABEL_HEIGHT_MM } from '../constants/studioConfig';
 import { DITHER_MODELS } from '../engine/thermal/dithering';
 import type { HeadWidths } from '../utils/printerClient';
@@ -57,6 +57,13 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
   const faintWarn = scene.density <= 3 && scene.speed >= 4;
   const imageCount = serverAssets.filter((a) => a.kind === 'image').length;
   const fontCount = serverAssets.filter((a) => a.kind === 'font').length;
+  const rawWDots = Math.round(scene.label.w * DOTS_PER_MM);
+  const rawHDots = Math.round(scene.label.h * DOTS_PER_MM);
+  const printWDots = scene.borderless ? MAX_WIDTH_DOTS : Math.min(MAX_WIDTH_DOTS, rawWDots);
+  const printHDots =
+    rawWDots > 0 && printWDots !== rawWDots
+      ? Math.max(16, Math.round(rawHDots * (printWDots / rawWDots)))
+      : rawHDots;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +88,7 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
           <div className="min-w-0">
             <h2 className="text-[12px] font-semibold text-[#eceef2] truncate">Sheet Setup</h2>
             <p className="text-[10px] font-mono tabular-nums text-[#7f8796]">
-              {scene.label.w}×{scene.label.h} mm · {Math.round(scene.label.w * DOTS_PER_MM)}×{Math.round(scene.label.h * DOTS_PER_MM)} dots
+              {scene.label.w}×{scene.label.h} mm · {printWDots}×{printHDots}d · {Math.ceil(printWDots / 8)} B
             </p>
           </div>
           {onClose && (
@@ -124,7 +131,8 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
                 scene.label.h === p.h &&
                 scene.density === p.density &&
                 scene.speed === p.speed &&
-                scene.dither === p.dither;
+                scene.dither === p.dither &&
+                Boolean(scene.borderless) === Boolean(p.borderless);
               return (
                 <div
                   key={p.id}
@@ -342,6 +350,26 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
               type="checkbox"
               checked={scene.bleed}
               onChange={(e) => onUpdateScene({ bleed: e.target.checked })}
+              className="accent-[#e85d2a]"
+            />
+          </label>
+          <label
+            className="flex items-center justify-between text-[11px] text-[#d5d9e2] cursor-pointer"
+            title="Stretch print output edge-to-edge across the full 1648-dot (206 B/row · 216 mm) print head with zero margin padding"
+          >
+            <span>Borderless ({MAX_WIDTH_DOTS}d · {MAX_WIDTH_BYTES} B)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(scene.borderless)}
+              onChange={(e) =>
+                onUpdateScene(
+                  {
+                    borderless: e.target.checked,
+                    ...(e.target.checked ? { bleed: false } : {}),
+                  },
+                  e.target.checked ? 'Enable borderless 1648d' : 'Disable borderless'
+                )
+              }
               className="accent-[#e85d2a]"
             />
           </label>

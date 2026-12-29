@@ -12,6 +12,7 @@ import { StudioToast } from './components/shell/StudioToast';
 import {
   type DitherMode,
   DOTS_PER_MM,
+  MAX_WIDTH_DOTS,
   type LabelScene,
   type MissingAssetFlag,
   type PreviewQuality,
@@ -290,8 +291,11 @@ export default function App() {
 
   const handleAddCurrentToQueue = useCallback(() => {
     const scene = history.scene;
-    const widthDots = Math.max(1, Math.round(scene.label.w * DOTS_PER_MM));
-    const heightDots = Math.max(1, Math.round(scene.label.h * DOTS_PER_MM));
+    const rawW = Math.max(1, Math.round(scene.label.w * DOTS_PER_MM));
+    const rawH = Math.max(1, Math.round(scene.label.h * DOTS_PER_MM));
+    const widthDots = scene.borderless ? MAX_WIDTH_DOTS : Math.min(MAX_WIDTH_DOTS, rawW);
+    const heightDots =
+      rawW > 0 && widthDots !== rawW ? Math.max(1, Math.round(rawH * (widthDots / rawW))) : rawH;
     let thumbUrl: string | undefined;
     try {
       if (assets.inkCanvas && assets.inkCanvas.width > 0 && assets.inkCanvas.height > 0) {

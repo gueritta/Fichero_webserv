@@ -5,7 +5,7 @@
  * Works completely offline inside both the desktop browser and Android WebView APK.
  */
 
-import { DOTS_PER_MM } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_BYTES, MAX_WIDTH_DOTS } from '../types/studio';
 
 export type ProtocolFamily =
   | 'fichero'
@@ -641,7 +641,7 @@ export const PROTOCOL_COMMANDS: readonly ProtocolCommand[] = [
           { value: 3, label: '03 — Quad' },
         ],
       },
-      { id: 'wBytes', label: 'Width (bytes)', type: 'u16le', defaultValue: 48, min: 1, max: 120, unit: 'B', helper: '48 B = 384 dots (48 mm)' },
+      { id: 'wBytes', label: 'Width (bytes)', type: 'u16le', defaultValue: 48, min: 1, max: MAX_WIDTH_BYTES, unit: 'B', helper: `Max ${MAX_WIDTH_BYTES} B = ${MAX_WIDTH_DOTS} dots (CE 00 · 216 mm head); >${MAX_WIDTH_BYTES} B locks up 6181` },
       { id: 'height', label: 'Height (dots)', type: 'u16le', defaultValue: 8, min: 1, max: 2000, unit: 'dots', convertToMm: true },
     ],
     segments: [
@@ -1803,6 +1803,34 @@ export function translatePrinterFrame(
         closest: [],
       };
     }
+  }
+
+  // Hardware GS v 0 raster header / stream (1D 76 30 m xL xH yL yH [<bitmap>])
+  if (arr.length >= 8 && arr[0] === 0x1d && arr[1] === 0x76 && arr[2] === 0x30) {
+    const mode = arr[3];
+    const wBytes = arr[4] | (arr[5] << 8);
+    const height = arr[6] | (arr[7] << 8);
+    const wDots = wBytes * 8;
+    const expectedPayload = wBytes * height;
+    const hasFullPayload = arr.length >= 8 + expectedPayload;
+    const overHead = wBytes > MAX_WIDTH_BYTES;
+    return {
+      known: true,
+      headline: overHead
+        ? `UNSAFE Raster (GS v 0): ${wBytes} B (${wDots}d) > ${MAX_WIDTH_BYTES} B limit!`
+        : wBytes === MAX_WIDTH_BYTES
+        ? `Borderless Raster (GS v 0): ${wDots}×${height} dots (${wBytes} B/row)`
+        : `Raster Image (GS v 0): ${wDots}×${height} dots (${wBytes} B/row)`,
+      detail: overHead
+        ? `Scale mode ${mode} · wBytes=${wBytes} (${wDots} dots) exceeds FICHERO_6181 max ${MAX_WIDTH_BYTES} B (${MAX_WIDTH_DOTS} dots) — causes FF03 credit lockup!`
+        : `Mode ${mode} · ${wBytes} B × ${height} rows (≈ ${dotsToMmText(wDots)} × ${dotsToMmText(height)}) · ${
+            hasFullPayload ? `complete ${expectedPayload.toLocaleString()} B bitmap` : `${arr.length - 8}/${expectedPayload.toLocaleString()} B header/slice`
+          }`,
+      family: 'fichero',
+      matchSource: readSubset === 'auto' ? 'auto' : readSubset === 'fichero' ? 'preferred' : 'fallback',
+      tone: overHead ? 'error' : 'ok',
+      closest: [],
+    };
   }
 
   // --- Exact TX command matching (preferred subset first, then other subsets) ---

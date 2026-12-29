@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import {
   DOTS_PER_MM,
+  MAX_WIDTH_BYTES,
   MAX_WIDTH_DOTS,
   type DitherMode,
   type LabelScene,
@@ -454,8 +455,11 @@ export async function sendPrintToBridgeOrQueue(
   // Direct thermal hardware always prints at native 203 DPI (1:1 physical scale).
   // exportDpi only controls file exports (PDF / PNG / GS v 0).
   const nativeDpi = Math.round(DOTS_PER_MM * 25.4);
-  const headLimitDots =
-    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS;
+  const headLimitDots = Math.min(
+    MAX_WIDTH_DOTS,
+    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS
+  );
+  const targetWidthDots = scene.borderless && !splitEnabled ? headLimitDots : undefined;
 
   const thumbUrl = makeThumbnailDataUrl(nativeCanvas);
   const transportKind = printerClient.getTransportKind();
@@ -477,19 +481,26 @@ export async function sendPrintToBridgeOrQueue(
       splitEnabled ? splitPlan.stripHeightMm : scene.label.h,
       nativeDpi
     );
-    const estWBytes = Math.ceil(estRes.widthPx / 8);
+    const clampedEstW = targetWidthDots
+      ? targetWidthDots
+      : Math.min(headLimitDots, estRes.widthPx || dims.w);
+    const clampedEstH =
+      estRes.widthPx > 0 && clampedEstW !== estRes.widthPx
+        ? Math.max(16, Math.round(estRes.heightPx * (clampedEstW / estRes.widthPx)))
+        : estRes.heightPx || dims.h;
+    const estWBytes = Math.ceil(clampedEstW / 8);
     onLogJob({
       copies,
       mode,
       status: 'queued',
-      widthDots: estRes.widthPx || dims.w,
-      heightDots: estRes.heightPx || dims.h,
+      widthDots: clampedEstW || dims.w,
+      heightDots: clampedEstH || dims.h,
       dpi: estRes.effectiveDpi,
       pages: estPages,
-      totalBytes: estWBytes * (estRes.heightPx || dims.h) * estPages,
+      totalBytes: estWBytes * clampedEstH * estPages,
       transport: 'local',
       dither: scene.dither,
-      note: 'Staged in local queue (printer offline)',
+      note: scene.borderless && !splitEnabled ? 'Staged borderless 1648d (printer offline)' : 'Staged in local queue (printer offline)',
       thumbUrl,
     });
     onToast(
@@ -512,6 +523,7 @@ export async function sendPrintToBridgeOrQueue(
         serialNumber: printer.serial,
         targetDpi: nativeDpi,
         skipContactSheet: true,
+        maxWidthDots: headLimitDots,
       });
       sentDpi = rendered.effectiveDpi;
       for (const s of rendered.strips) {
@@ -530,6 +542,8 @@ export async function sendPrintToBridgeOrQueue(
         copyIndex: i,
         serialNumber: printer.serial,
         skipInkLayer: true,
+        targetWidthDots,
+        maxWidthDots: headLimitDots,
       });
       if (i === 0) {
         sentW = res.canvas.width;
@@ -543,6 +557,8 @@ export async function sendPrintToBridgeOrQueue(
       copyIndex: previewCopyIdx,
       serialNumber: printer.serial,
       skipInkLayer: true,
+      targetWidthDots,
+      maxWidthDots: headLimitDots,
     });
     sentW = res.canvas.width;
     sentH = res.canvas.height;
@@ -550,13 +566,12 @@ export async function sendPrintToBridgeOrQueue(
     pages = Array.from({ length: copies }, () => page);
   }
 
-  if (sentW > headLimitDots) {
+  const sentWBytes = Math.ceil(sentW / 8);
+  if (sentW > headLimitDots || sentWBytes > MAX_WIDTH_BYTES) {
     throw new Error(
-      `Label width (${sentW} dots) exceeds printer head width (${headLimitDots} dots). Reduce label width or enable Split Print.`
+      `Label width (${sentW} dots · ${sentWBytes} B/row) exceeds FICHERO_6181 head max (${headLimitDots} dots · ${MAX_WIDTH_BYTES} B/row).`
     );
   }
-
-  const sentWBytes = Math.ceil(sentW / 8);
   const totalBytes = pages.reduce((sum, p) => sum + p[1] * p[2], 0);
   const startedAt = Date.now();
   onLog?.(

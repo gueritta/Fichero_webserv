@@ -76,6 +76,7 @@ export interface QuickProbeConfig {
   label: string;
   hex: string;
   envelope?: boolean;
+  kind?: 'raw' | 'test-stripe-1648x16';
 }
 
 export const TERM_HISTORY_STORAGE_KEY = 'fichero_ble_term_history_v1';
@@ -133,6 +134,7 @@ export const QUICK_PROBES: readonly QuickProbeConfig[] = [
   { label: 'Wakeup', hex: '00 00 00 00 00 00 00 00 00 00 00 00' },
   { label: 'Feed 5 mm', hex: '1B 4A 28', envelope: true },
   { label: 'Retract 5 mm', hex: '1B 4B 28', envelope: true },
+  { label: 'Stripe 1648×16', hex: '1D 76 30 00 CE 00 10 00', kind: 'test-stripe-1648x16' },
   { label: 'Stop', hex: '10 FF FE 45' },
 ];
 

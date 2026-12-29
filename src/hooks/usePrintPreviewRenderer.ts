@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { LabelScene } from '../types/studio';
+import { MAX_WIDTH_DOTS, type LabelScene } from '../types/studio';
 import { encodeGsV0, renderScene } from '../engine/thermalEngine';
 import {
   buildDensityPacketHex,
@@ -74,6 +74,7 @@ export function usePrintPreviewRenderer({
       const t0 = performance.now();
       try {
         const clampedCopyIdx = Math.min(previewCopyIdx, Math.max(0, copies - 1));
+        const targetWidthDots = scene.borderless && !splitEnabled ? MAX_WIDTH_DOTS : undefined;
         if (splitEnabled) {
           const { strips, contactSheet, downscaled: wasDownscaled } = await renderSplitStrips(
             scene,
@@ -81,6 +82,7 @@ export function usePrintPreviewRenderer({
             {
               copyIndex: clampedCopyIdx,
               serialNumber,
+              maxWidthDots: MAX_WIDTH_DOTS,
             }
           );
           if (cancelled) return;
@@ -125,6 +127,8 @@ export function usePrintPreviewRenderer({
             scaleFactor: 1.0,
             copyIndex: clampedCopyIdx,
             serialNumber,
+            targetWidthDots,
+            maxWidthDots: MAX_WIDTH_DOTS,
           });
           if (cancelled) return;
           const dataUrl = res.canvas.toDataURL('image/png');
@@ -144,7 +148,7 @@ export function usePrintPreviewRenderer({
           });
           onTelemetry?.({
             ts: Date.now(),
-            label: `${scene.label.w}×${scene.label.h} mm native`,
+            label: scene.borderless ? `Borderless ${MAX_WIDTH_DOTS}d native` : `${scene.label.w}×${scene.label.h} mm native`,
             widthDots: res.canvas.width,
             heightDots: res.canvas.height,
             wBytes: gs.widthBytes,
@@ -171,6 +175,8 @@ export function usePrintPreviewRenderer({
                 scaleFactor: 1.0,
                 copyIndex: idx,
                 serialNumber,
+                targetWidthDots,
+                maxWidthDots: MAX_WIDTH_DOTS,
               });
               if (cancelled) return;
               const copyUrl = copyRes.canvas.toDataURL('image/png');

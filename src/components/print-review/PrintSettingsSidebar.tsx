@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import {
   DOTS_PER_MM,
+  MAX_WIDTH_BYTES,
+  MAX_WIDTH_DOTS,
   MAX_WIDTH_MM,
   type LabelScene,
   type RollTrackerState,
@@ -118,6 +120,15 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
   const targetHMm = splitEnabled ? splitPlan.stripHeightMm : scene.label.h;
   const nativeDpi = Math.round(DOTS_PER_MM * 25.4);
   const nativePrintInfo = computeExportPixelInfo(targetWMm, targetHMm, nativeDpi);
+  const directPrintW =
+    scene.borderless && !splitEnabled
+      ? MAX_WIDTH_DOTS
+      : Math.min(MAX_WIDTH_DOTS, nativePrintInfo.widthPx);
+  const directPrintH =
+    nativePrintInfo.widthPx > 0 && directPrintW !== nativePrintInfo.widthPx
+      ? Math.max(16, Math.round(nativePrintInfo.heightPx * (directPrintW / nativePrintInfo.widthPx)))
+      : nativePrintInfo.heightPx;
+  const directPrintBytes = Math.ceil(directPrintW / 8);
   const exportInfo = computeExportPixelInfo(targetWMm, targetHMm, exportDpi);
 
   const layoutBadge = splitEnabled && scene.nup.enabled
@@ -154,7 +165,7 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
         {/* Tree 2a: Dimensions */}
         <TreeSubsection
           title="Dimensions"
-          badge={`${Math.round(scene.label.w * DOTS_PER_MM)}×${Math.round(scene.label.h * DOTS_PER_MM)}d`}
+          badge={`${directPrintW}×${directPrintH}d · ${directPrintBytes} B`}
           open={openTrees.dimensions}
           onToggle={() => toggleTree('dimensions')}
         >
@@ -257,6 +268,26 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
               className="accent-[#e85d2a]"
             />
           </label>
+          <label
+            className="flex items-center justify-between text-[11px] text-[#d5d9e2] cursor-pointer"
+            title="Stretch print output edge-to-edge across the full 1648-dot (206 B/row · 216 mm) print head with zero margin padding"
+          >
+            <span>Borderless ({MAX_WIDTH_DOTS}d · {MAX_WIDTH_BYTES} B)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(scene.borderless)}
+              onChange={(e) =>
+                onUpdateScene(
+                  {
+                    borderless: e.target.checked,
+                    ...(e.target.checked ? { bleed: false } : {}),
+                  },
+                  e.target.checked ? 'Enable borderless 1648d' : 'Disable borderless'
+                )
+              }
+              className="accent-[#e85d2a]"
+            />
+          </label>
         </TreeSubsection>
 
         {/* Tree 2b: Roll Length Tracker */}
@@ -309,7 +340,8 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
                 scene.label.h === p.h &&
                 scene.density === p.density &&
                 scene.speed === p.speed &&
-                scene.dither === p.dither;
+                scene.dither === p.dither &&
+                Boolean(scene.borderless) === Boolean(p.borderless);
               return (
                 <div
                   key={p.id}
@@ -466,9 +498,9 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
           </div>
           <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[#98a0ae]">
             <span>
-              Direct print: {nativePrintInfo.widthPx}×{nativePrintInfo.heightPx} dots{splitEnabled ? '/strip' : ''}
+              Direct print: {directPrintW}×{directPrintH}d · {directPrintBytes} B{splitEnabled ? '/strip' : ''}
             </span>
-            <span>{nativeDpi} DPI</span>
+            <span>{scene.borderless && !splitEnabled ? 'Borderless' : `${nativeDpi} DPI`}</span>
           </div>
           {exportInfo.downscaled && (
             <p className="text-[10px] text-amber-400">

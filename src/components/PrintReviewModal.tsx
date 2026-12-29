@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DOTS_PER_MM, MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_DOTS, MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
 import type { HeadWidths } from '../utils/printerClient';
 import { makeThumbnailDataUrl } from '../engine/thermalEngine';
 import type {
@@ -190,14 +190,24 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
   );
 
   const headerDims = useMemo(() => {
-    const wBytes = Math.ceil(nativePrintInfo.widthPx / 8);
+    const rawW = nativePrintInfo.widthPx;
+    const rawH = nativePrintInfo.heightPx;
+    const targetW =
+      scene.borderless && !splitEnabled
+        ? MAX_WIDTH_DOTS
+        : Math.min(MAX_WIDTH_DOTS, rawW);
+    const targetH =
+      rawW > 0 && targetW !== rawW
+        ? Math.max(16, Math.round(rawH * (targetW / rawW)))
+        : rawH;
+    const wBytes = Math.ceil(targetW / 8);
     return {
-      w: nativePrintInfo.widthPx,
-      h: nativePrintInfo.heightPx,
+      w: targetW,
+      h: targetH,
       wBytes,
-      gsBytes: 8 + wBytes * nativePrintInfo.heightPx,
+      gsBytes: 8 + wBytes * targetH,
     };
-  }, [nativePrintInfo]);
+  }, [nativePrintInfo, scene.borderless, splitEnabled]);
 
   if (!open) return null;
 
