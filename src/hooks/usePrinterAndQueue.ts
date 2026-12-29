@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type {
-  LabelScene,
-  PrinterStatus,
-  PrintJob,
-  TopPanelTab,
+import {
+  DOTS_PER_MM,
+  MAX_WIDTH_DOTS,
+  MAX_WIDTH_MM,
+  type LabelScene,
+  type PrinterStatus,
+  type PrintJob,
+  type TopPanelTab,
 } from '../types/studio';
 import {
   createDefaultPrinterStatus,
@@ -64,7 +67,7 @@ export function usePrinterAndQueue({
       level: 'info',
       source: 'engine',
       message: 'Fichero Studio ready',
-      detail: '32.96 dots/mm · max 50 mm (1648 dots)',
+      detail: `${DOTS_PER_MM.toFixed(2)} dots/mm · max ${MAX_WIDTH_MM} mm (${MAX_WIDTH_DOTS} dots)`,
     },
   ]);
   const [unreadTerminalAlert, setUnreadTerminalAlert] = useState(false);

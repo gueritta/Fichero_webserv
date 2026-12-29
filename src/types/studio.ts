@@ -1,8 +1,8 @@
 import type { ElementDecoration, MarkdownStyleConfig, StyleTargetKey } from '../markdown/types';
 
-export const MAX_WIDTH_MM = 50;
+export const MAX_WIDTH_MM = 210;
 export const MAX_WIDTH_DOTS = 1648;
-export const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM; // 32.96 dots/mm
+export const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM; // ~7.85 dots/mm
 export const SCREEN_PX_PER_MM = 6;
 export const MM_TO_PT = 72 / 25.4; // ~2.8346 pt/mm
 
@@ -127,8 +127,8 @@ export interface ImageDivideConfig {
   mode: 'grid' | 'tileSize';
   cols: number;
   rows: number;
-  tileWmm: number; // <= 50
-  tileHmm: number; // <= 200
+  tileWmm: number; // <= 210
+  tileHmm: number; // <= 400
   overlapMm: number; // bleed/overlap for taping
   regMarks: boolean; // corner cross registration marks on margin
   tileLabels: boolean; // row,col index on print margin
@@ -310,8 +310,8 @@ export interface NupConfig {
 
 export interface LabelScene {
   label: {
-    w: number; // mm (10..50)
-    h: number; // mm (10..200)
+    w: number; // mm (10..210)
+    h: number; // mm (10..400)
   };
   bleed: boolean;
   dither: DitherMode;
@@ -397,7 +397,8 @@ export type InspectorMode = 'element' | 'sheet';
 export type ToolDrawerTab = 'snippets' | 'jobs';
 export type JobsSubTab = 'history' | 'queue';
 export type BottomPanelTab = 'inspector' | 'layers';
-export type TopPanelTab = 'history' | 'queue' | 'terminal';
+export type TopPanelTab = 'history' | 'queue' | 'terminal' | 'settings';
+export type PreviewQuality = 'fast' | 'balanced' | 'high' | 'ultra';
 export type InspectorTab = 'inspector' | 'layers';
 
 export interface SheetPreset {
@@ -405,6 +406,7 @@ export interface SheetPreset {
   name: string;
   w: number;
   h: number;
+  rollLengthM?: number;
   density: number;
   speed: number;
   dither: DitherMode;
@@ -412,4 +414,14 @@ export interface SheetPreset {
   nup: NupConfig;
   builtin?: boolean;
   createdAt: number;
+}
+
+export interface RollTrackerState {
+  rollId: string | null;
+  rollName: string;
+  widthMm: number;
+  totalLengthMm: number;
+  printedLengthMm: number;
+  resetOnApply: boolean;
+  lastResetAt: number;
 }

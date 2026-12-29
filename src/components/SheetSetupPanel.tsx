@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { BookmarkPlus, Database, Scissors, Trash2, Upload, X } from 'lucide-react';
-import type { DitherMode, FontRef, LabelScene, ServerAssetRecord, SheetPreset } from '../types/studio';
+import type { DitherMode, FontRef, LabelScene, RollTrackerState, ServerAssetRecord, SheetPreset } from '../types/studio';
 import { DOTS_PER_MM, MAX_WIDTH_MM } from '../types/studio';
+import { MAX_LABEL_HEIGHT_MM } from '../constants/studioConfig';
 import { DITHER_MODELS } from '../engine/thermal/dithering';
 import type { HeadWidths } from '../utils/printerClient';
+import { computeSingleJobLengthMm } from '../utils/rollTracker';
+import { RollLengthCard } from './common/RollLengthCard';
 
 interface SheetSetupPanelProps {
   scene: LabelScene;
@@ -18,8 +21,13 @@ interface SheetSetupPanelProps {
   onDeletePreset: (id: string) => void;
   onUploadFont: (file: File) => Promise<FontRef | null>;
   onRunAssetGc: () => void;
+  rollTracker: RollTrackerState;
+  onToggleRollResetOnApply: (checked: boolean) => void;
+  onManualResetRoll: () => void;
+  onChangeRollTotalLengthM: (meters: number) => void;
   onClose?: () => void;
   isSheet?: boolean;
+  embedded?: boolean;
 }
 
 export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
@@ -35,9 +43,15 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
   onDeletePreset,
   onUploadFont,
   onRunAssetGc,
+  rollTracker,
+  onToggleRollResetOnApply,
+  onManualResetRoll,
+  onChangeRollTotalLengthM,
   onClose,
   isSheet = false,
+  embedded = false,
 }) => {
+  const currentJobMm = computeSingleJobLengthMm(scene, 1);
   const [presetName, setPresetName] = useState('');
   const densitySpeedWarn = scene.density >= 8 && scene.speed <= 2;
   const faintWarn = scene.density <= 3 && scene.speed >= 4;
@@ -55,12 +69,14 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
   return (
     <aside
       className={
-        isSheet
+        embedded
+          ? 'w-full flex flex-col bg-transparent'
+          : isSheet
           ? 'w-full flex-1 flex flex-col min-h-0 bg-[#17181c]'
           : 'w-[272px] shrink-0 border-r border-[#292c34] bg-[#17181c] flex flex-col min-h-0'
       }
     >
-      {!isSheet && (
+      {!isSheet && !embedded && (
         <div className="px-3.5 py-2.5 border-b border-[#292c34] flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-[12px] font-semibold text-[#eceef2] truncate">Sheet Setup</h2>
@@ -81,11 +97,25 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+      <div className={embedded ? 'space-y-4' : 'flex-1 overflow-y-auto p-3.5 space-y-4'}>
         {/* Saved & Built-in Sheet Setup Presets */}
         <div className="space-y-2">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-[#7f8796]">
-            Sheet Presets
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-medium uppercase tracking-wide text-[#7f8796]">
+              Sheet Presets
+            </div>
+            <label
+              className="flex items-center gap-1.5 text-[10px] text-[#98a0ae] cursor-pointer select-none"
+              title="Reset tracked printed length to 0 when applying a roll preset"
+            >
+              <input
+                type="checkbox"
+                checked={rollTracker.resetOnApply}
+                onChange={(e) => onToggleRollResetOnApply(e.target.checked)}
+                className="accent-[#e85d2a]"
+              />
+              <span>Reset length on roll</span>
+            </label>
           </div>
           <div className="space-y-1">
             {sheetPresets.map((p) => {
@@ -111,7 +141,7 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
                   >
                     <div className="text-[11px] font-medium truncate">{p.name}</div>
                     <div className="text-[9px] font-mono tabular-nums text-[#7f8796]">
-                      {p.w}×{p.h}mm · D{p.density} S{p.speed} · {p.dither}
+                      {p.w}×{p.h}mm{p.rollLengthM ? ` (${p.rollLengthM}m roll)` : ''} · D{p.density} S{p.speed} · {p.dither}
                     </div>
                   </button>
                   {!p.builtin && (
@@ -146,6 +176,17 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
               <BookmarkPlus className="w-3.5 h-3.5" />
             </button>
           </form>
+
+          <div className="pt-1.5">
+            <RollLengthCard
+              tracker={rollTracker}
+              requiredLengthMm={currentJobMm}
+              requiredLabel="Current sheet"
+              onToggleResetOnApply={onToggleRollResetOnApply}
+              onManualReset={onManualResetRoll}
+              onChangeTotalLengthM={onChangeRollTotalLengthM}
+            />
+          </div>
         </div>
 
         {/* Roll / Dimensions */}
@@ -213,11 +254,11 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
               <input
                 type="number"
                 min={10}
-                max={200}
+                max={MAX_LABEL_HEIGHT_MM}
                 value={scene.label.h}
                 onChange={(e) =>
                   onUpdateScene(
-                    { label: { ...scene.label, h: Math.max(10, Math.min(200, Number(e.target.value) || 40)) } },
+                    { label: { ...scene.label, h: Math.max(10, Math.min(MAX_LABEL_HEIGHT_MM, Number(e.target.value) || 40)) } },
                     'Resize height'
                   )
                 }
@@ -333,7 +374,7 @@ export const SheetSetupPanel: React.FC<SheetSetupPanelProps> = ({
                   </label>
                   <label className="space-y-1">
                     <span className="text-[10px] text-[#98a0ae]">Tile H (mm)</span>
-                    <input type="number" min={8} max={100} value={scene.nup.tileH} onChange={(e) => onUpdateScene({ nup: { ...scene.nup, tileH: Math.max(8, Math.min(100, Number(e.target.value) || 20)) } })} className="studio-input font-mono tabular-nums" />
+                    <input type="number" min={8} max={MAX_LABEL_HEIGHT_MM} value={scene.nup.tileH} onChange={(e) => onUpdateScene({ nup: { ...scene.nup, tileH: Math.max(8, Math.min(MAX_LABEL_HEIGHT_MM, Number(e.target.value) || 20)) } })} className="studio-input font-mono tabular-nums" />
                   </label>
                 </div>
                 <div className="flex items-center justify-between gap-2">

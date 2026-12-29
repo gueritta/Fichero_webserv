@@ -1,4 +1,4 @@
-import type { DitherMode } from '../types/studio';
+import { MAX_WIDTH_MM, type DitherMode } from '../types/studio';
 import { normalizeDitherMode } from '../engine/thermal/dithering';
 import { clamp } from './storage';
 
@@ -68,7 +68,7 @@ export function createPrintPreset(
     split: {
       enabled: Boolean(settings.split.enabled),
       count: Math.round(clamp(settings.split.count, 1, 24)),
-      pageWidthMm: Math.round(clamp(settings.split.pageWidthMm, 10, 120) * 10) / 10,
+      pageWidthMm: Math.round(clamp(settings.split.pageWidthMm, 10, MAX_WIDTH_MM) * 10) / 10,
     },
   };
 }
@@ -98,7 +98,7 @@ function sanitizePreset(raw: unknown): PrintPreset | null {
     split: {
       enabled: Boolean(splitRaw.enabled),
       count: Number.isFinite(splitCount) ? Math.round(clamp(splitCount, 1, 24)) : 2,
-      pageWidthMm: Number.isFinite(pageWidthMm) ? Math.round(clamp(pageWidthMm, 10, 120) * 10) / 10 : 50,
+      pageWidthMm: Number.isFinite(pageWidthMm) ? Math.round(clamp(pageWidthMm, 10, MAX_WIDTH_MM) * 10) / 10 : 50,
     },
   };
 }

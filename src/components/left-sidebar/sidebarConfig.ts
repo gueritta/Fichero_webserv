@@ -11,6 +11,8 @@ export const SIDEBAR_TABS: readonly { id: LeftTab; label: string }[] = [
 ];
 
 export const LABEL_PRESETS: readonly { label: string; w: number; h: number }[] = [
+  { label: '210×297 · 7.45m', w: 210, h: 297 },
+  { label: '57×80 · 18m', w: 57, h: 80 },
   { label: '50×40', w: 50, h: 40 },
   { label: '50×30', w: 50, h: 30 },
   { label: '50×80', w: 50, h: 80 },
@@ -26,6 +28,6 @@ export const NUP_BOUNDS = {
   cols: { min: 1, max: 4, fallback: 1 },
   rows: { min: 1, max: 8, fallback: 1 },
   tileW: { min: 8, max: MAX_WIDTH_MM, fallback: 16 },
-  tileH: { min: 8, max: 100, fallback: 20 },
+  tileH: { min: 8, max: MAX_LABEL_HEIGHT_MM, fallback: 20 },
   gutterMm: { min: 0, max: 8, step: 0.5, fallback: 0 },
 } as const;

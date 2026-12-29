@@ -4,6 +4,7 @@ import type {
   InspectorTab,
   LabelScene,
   MarkdownElement,
+  RollTrackerState,
   SceneElement,
   SheetPreset,
   Snippet,
@@ -22,6 +23,12 @@ import {
   uid,
   writeClipboardElements,
 } from '../utils/storage';
+import {
+  applyRollPresetToTracker,
+  formatLengthMm,
+  loadRollTracker,
+  saveRollTracker,
+} from '../utils/rollTracker';
 import type { StudioLogLevel, StudioLogSource } from '../utils/studioLog';
 import { SAMPLE_SVG_MARKUP, sanitizeSvgMarkup } from '../utils/svgSanitizer';
 import { BUILTIN_PRESETS, cloneStyleConfig } from '../markdown/themes';
@@ -76,6 +83,7 @@ export function useElementActions({
   setClipboardCount,
 }: UseElementActionsParams) {
   const [sheetPresets, setSheetPresets] = useState<SheetPreset[]>(() => loadSheetPresets());
+  const [rollTracker, setRollTracker] = useState<RollTrackerState>(() => loadRollTracker(loadSheetPresets()));
   const [snippets, setSnippets] = useState<Snippet[]>(() => loadSnippets());
 
   // Canvas-first selection rule: auto-open on select; on deselect, hide bottom panel and close unpinned inspector
@@ -491,9 +499,95 @@ export function useElementActions({
         },
         `Preset: ${preset.name}`
       );
-      showToast(`Applied preset "${preset.name}"`);
+      if (typeof preset.rollLengthM === 'number' && preset.rollLengthM > 0) {
+        setRollTracker((prev) => {
+          const next = applyRollPresetToTracker(prev, preset);
+          saveRollTracker(next);
+          return next;
+        });
+      }
+      showToast(
+        typeof preset.rollLengthM === 'number' && preset.rollLengthM > 0 && rollTracker.resetOnApply
+          ? `Applied "${preset.name}" · roll length reset to ${preset.rollLengthM} m`
+          : `Applied preset "${preset.name}"`
+      );
     },
-    [handleUpdateScene, showToast]
+    [handleUpdateScene, rollTracker.resetOnApply, showToast]
+  );
+
+  const handleSelectRollPreset = useCallback(
+    (preset: SheetPreset) => {
+      setRollTracker((prev) => {
+        const next = applyRollPresetToTracker(prev, preset);
+        saveRollTracker(next);
+        appendLog(
+          'info',
+          'scene',
+          `Active roll: ${next.rollName}`,
+          next.printedLengthMm === 0
+            ? `Reset to ${formatLengthMm(next.totalLengthMm)}`
+            : `${formatLengthMm(Math.max(0, next.totalLengthMm - next.printedLengthMm))} remaining`
+        );
+        showToast(
+          prev.resetOnApply
+            ? `Switched to "${preset.name}" (reset to ${preset.rollLengthM ?? (next.totalLengthMm / 1000).toFixed(2)} m)`
+            : `Switched active roll to "${preset.name}"`
+        );
+        return next;
+      });
+    },
+    [appendLog, showToast]
+  );
+
+  const handleToggleRollResetOnApply = useCallback((checked: boolean) => {
+    setRollTracker((prev) => {
+      const next = { ...prev, resetOnApply: checked };
+      saveRollTracker(next);
+      return next;
+    });
+  }, []);
+
+  const handleManualResetRoll = useCallback(() => {
+    setRollTracker((prev) => {
+      const next: RollTrackerState = {
+        ...prev,
+        printedLengthMm: 0,
+        lastResetAt: Date.now(),
+      };
+      saveRollTracker(next);
+      appendLog('info', 'scene', `Roll length reset`, `${next.rollName} · ${formatLengthMm(next.totalLengthMm)} remaining`);
+      showToast(`Roll length reset to ${formatLengthMm(next.totalLengthMm)}`);
+      return next;
+    });
+  }, [appendLog, showToast]);
+
+  const handleChangeRollTotalLengthM = useCallback((meters: number) => {
+    const mm = Math.max(100, Math.round(meters * 1000));
+    setRollTracker((prev) => {
+      const next: RollTrackerState = { ...prev, totalLengthMm: mm };
+      saveRollTracker(next);
+      return next;
+    });
+  }, []);
+
+  const handleConsumeRollLength = useCallback(
+    (lengthMm: number) => {
+      if (!Number.isFinite(lengthMm) || lengthMm <= 0) return;
+      setRollTracker((prev) => {
+        const printedLengthMm = Math.round((prev.printedLengthMm + lengthMm) * 10) / 10;
+        const next: RollTrackerState = { ...prev, printedLengthMm };
+        saveRollTracker(next);
+        const rem = Math.max(0, next.totalLengthMm - next.printedLengthMm);
+        appendLog(
+          rem <= 0 ? 'warn' : 'info',
+          'print',
+          `Roll consumed +${formatLengthMm(lengthMm)}`,
+          `Printed ${formatLengthMm(next.printedLengthMm)} · Remaining ${formatLengthMm(rem)}`
+        );
+        return next;
+      });
+    },
+    [appendLog]
   );
 
   const handleSaveSheetPreset = useCallback(
@@ -545,6 +639,7 @@ export function useElementActions({
 
   return {
     sheetPresets,
+    rollTracker,
     snippets,
     selectedElement,
     handleSelectElement,
@@ -565,5 +660,10 @@ export function useElementActions({
     handleApplySheetPreset,
     handleSaveSheetPreset,
     handleDeleteSheetPreset,
+    handleSelectRollPreset,
+    handleToggleRollResetOnApply,
+    handleManualResetRoll,
+    handleChangeRollTotalLengthM,
+    handleConsumeRollLength,
   };
 }

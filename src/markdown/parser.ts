@@ -473,11 +473,11 @@ export function blocksToSafeHtml(blocks: MdBlockNode[]): string {
 
 export const SAMPLE_MARKDOWN = `# FICHERO_6181 Field Spec
 
-Concise hardware notes for **50 mm thermal label rolls**. Supports *italic emphasis*, \`inline code\`, [protocol reference](https://example.com/spec), and custom per-element styling.
+Concise hardware notes for **57 mm & 210 mm thermal label rolls**. Supports *italic emphasis*, \`inline code\`, [protocol reference](https://example.com/spec), and custom per-element styling.
 
 ## Key Capabilities
 
-- Maximum print head width: **1648 dots (50 mm)**
+- Maximum print head width: **1648 dots (210 mm)**
 - Supported dithering: \`threshold\` and \`floyd\`
 - Density command range: **1 through 10**
 

@@ -32,9 +32,10 @@ object LocalStudioApi {
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val MAX_FONT_BYTES = 5 * 1024 * 1024
     private const val MAX_SCENE_BYTES = 4 * 1024 * 1024
-    private const val MAX_WIDTH_MM = 50
+    private const val MAX_WIDTH_MM = 210
+    private const val MAX_LABEL_HEIGHT_MM = 400
     private const val MAX_WIDTH_DOTS = 1648
-    private const val DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM
+    private const val DOTS_PER_MM = MAX_WIDTH_DOTS.toDouble() / MAX_WIDTH_MM
     private val SAFE_FILENAME = Regex("^[a-f0-9]{64}\\.(png|jpg|jpeg|webp|gif|ttf|otf|woff2)$")
     private val HASH_RE = Regex("^[a-f0-9]{64}$")
 
@@ -301,7 +302,7 @@ object LocalStudioApi {
             val scene = JSONObject(sceneJson)
             val label = scene.optJSONObject("label") ?: return jsonError("Invalid scene payload.")
             val wMm = (label.optDouble("w", 50.0)).coerceIn(10.0, MAX_WIDTH_MM.toDouble())
-            val hMm = (label.optDouble("h", 40.0)).coerceIn(10.0, 200.0)
+            val hMm = (label.optDouble("h", 40.0)).coerceIn(10.0, MAX_LABEL_HEIGHT_MM.toDouble())
             val out = JSONObject()
             out.put("ok", true)
             out.put("previewSeq", previewSeq)

@@ -16,7 +16,7 @@ export const FLOATING_TOOLBAR_AUTO_HIDE_MS = 1500;
 /** Panel sizing bounds (px). */
 export const MIN_BOTTOM_PANEL_HEIGHT_PX = 150;
 export const MAX_BOTTOM_PANEL_HEIGHT_PX = 850;
-export const MAX_LABEL_HEIGHT_MM = 200;
+export const MAX_LABEL_HEIGHT_MM = 400;
 
 /** Built-in font families and symbology/shape configuration lists. */
 export const BUILTIN_FONTS: readonly string[] = [
@@ -58,10 +58,9 @@ export const BORDER_WIDTH_DOTS_RANGE: readonly [number, number] = [1, 12];
 export const STYLE_CLIPBOARD_KEY = 'fichero_deco_clipboard_v1';
 
 /** Left rail tab identifiers and display labels. */
-export type LeftRailTabId = 'sheet' | 'add' | 'catalogue' | 'snippets';
+export type LeftRailTabId = 'add' | 'catalogue' | 'snippets';
 
 export const LEFT_RAIL_TITLES: Record<LeftRailTabId, string> = {
-  sheet: 'Sheet Setup',
   add: 'Add Element',
   catalogue: 'Vendor Catalogue',
   snippets: 'Snippets & Clipboard',

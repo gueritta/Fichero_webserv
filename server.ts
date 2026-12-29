@@ -19,7 +19,8 @@ const META_FILE = path.resolve(ASSETS_DIR, 'meta.json');
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB
 const MAX_FONT_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_SCENE_BYTES = 4 * 1024 * 1024; // 4 MB
-const MAX_WIDTH_MM = 50;
+const MAX_WIDTH_MM = 210;
+const MAX_LABEL_HEIGHT_MM = 400;
 const MAX_WIDTH_DOTS = 1648;
 const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM;
 
@@ -575,7 +576,7 @@ async function createApp() {
     }
     const label = scene.label as Record<string, unknown>;
     const wMm = Math.max(10, Math.min(MAX_WIDTH_MM, Number(label.w) || 50));
-    const hMm = Math.max(10, Math.min(200, Number(label.h) || 40));
+    const hMm = Math.max(10, Math.min(MAX_LABEL_HEIGHT_MM, Number(label.h) || 40));
     const missingAssets = checkMissingAssetsInScene(scene);
 
     res.json({
@@ -603,7 +604,7 @@ async function createApp() {
     const missingAssets = checkMissingAssetsInScene(scene);
     const label = scene.label as Record<string, unknown>;
     const wMm = Math.max(10, Math.min(MAX_WIDTH_MM, Number(label.w) || 50));
-    const hMm = Math.max(10, Math.min(200, Number(label.h) || 40));
+    const hMm = Math.max(10, Math.min(MAX_LABEL_HEIGHT_MM, Number(label.h) || 40));
     const jobId = `srv_${crypto.randomBytes(6).toString('hex')}`;
     const record = {
       id: jobId,

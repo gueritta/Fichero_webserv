@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Settings,
   Terminal,
   Trash2,
   X,
@@ -91,6 +92,7 @@ export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
           {activeTab === 'history' && <History className="w-3.5 h-3.5 shrink-0 text-[#c5cbd6]" />}
           {activeTab === 'queue' && <ListOrdered className="w-3.5 h-3.5 shrink-0 text-[#c5cbd6]" />}
           {activeTab === 'terminal' && <Terminal className="w-3.5 h-3.5 shrink-0 text-[#c5cbd6]" />}
+          {activeTab === 'settings' && <Settings className="w-3.5 h-3.5 shrink-0 text-[#c5cbd6]" />}
           <span className="capitalize truncate">{activeTab}</span>
           {activeTab === 'history' && (
             <span className="font-mono tabular-nums text-[10.5px] text-[#98a0ae]">({historyCount})</span>
@@ -188,6 +190,23 @@ export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
               <span className="text-[11px] text-amber-400">Alert</span>
             ) : null}
           </button>
+          <div className="my-1 border-t border-[#292c34]" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onCloseTabMenu();
+              onTabChange('settings');
+            }}
+            className={`w-full min-h-[44px] px-3 rounded-lg flex items-center justify-between gap-2 text-[12.5px] font-medium ${
+              activeTab === 'settings' ? 'bg-[#e85d2a]/15 text-white' : 'text-[#d5d9e2] hover:bg-[#262932]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Settings className="w-4 h-4 text-[#98a0ae]" />
+              Settings
+            </span>
+          </button>
         </AnchoredPopover>
       </div>
 
@@ -238,6 +257,16 @@ export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
           {terminalAlert && activeTab !== 'terminal' && (
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
           )}
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('settings')}
+          className={`min-h-[36px] px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            activeTab === 'settings' ? 'bg-[#262932] text-white' : 'text-[#8e96a6] hover:text-white'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>Settings</span>
         </button>
       </div>
 

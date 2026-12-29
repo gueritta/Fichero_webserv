@@ -1,4 +1,5 @@
-import { LabelScene, PrinterStatus, PrintJob, SceneElement, Snippet } from '../types/studio';
+import { DitherMode, LabelScene, PreviewQuality, PrinterStatus, PrintJob, SceneElement, Snippet } from '../types/studio';
+import { normalizeDitherMode } from '../engine/thermal/dithering';
 
 export const STORAGE_KEYS = {
   scene: 'fichero_studio_scene_v2',
@@ -22,6 +23,10 @@ export const STORAGE_KEYS = {
   topPanelOpen: 'fichero_studio_top_open_v1',
   topPanelTab: 'fichero_studio_top_tab_v1',
   topPanelHeight: 'fichero_studio_top_height_v1',
+  rollTracker: 'fichero_studio_roll_tracker_v1',
+  defaultDither: 'fichero_studio_default_dither_v1',
+  exportDpi: 'fichero_studio_export_dpi_v1',
+  previewQuality: 'fichero_studio_preview_quality_v1',
 };
 
 export function uid(prefix = 'el'): string {
@@ -36,11 +41,79 @@ export function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
 
+export function loadDefaultDither(): DitherMode {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.defaultDither);
+    return normalizeDitherMode(raw, 'threshold');
+  } catch {
+    return 'threshold';
+  }
+}
+
+export function saveDefaultDither(mode: DitherMode): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.defaultDither, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadExportDpi(): number {
+  try {
+    const raw = Number(localStorage.getItem(STORAGE_KEYS.exportDpi));
+    if (Number.isFinite(raw) && raw >= 100 && raw <= 2400) return Math.round(raw);
+    return 600;
+  } catch {
+    return 600;
+  }
+}
+
+export function saveExportDpi(dpi: number): void {
+  try {
+    const safe = Math.max(100, Math.min(2400, Math.round(dpi) || 600));
+    localStorage.setItem(STORAGE_KEYS.exportDpi, String(safe));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export const PREVIEW_QUALITY_PRESETS: ReadonlyArray<{
+  id: PreviewQuality;
+  label: string;
+  draftScale: number;
+  settledScale: number;
+  approxDpi: number;
+  desc: string;
+}> = [
+  { id: 'fast', label: 'Fast', draftScale: 0.25, settledScale: 0.5, approxDpi: 100, desc: 'Snappiest on large labels' },
+  { id: 'balanced', label: 'Balanced', draftScale: 0.5, settledScale: 1.0, approxDpi: 199, desc: 'Default native speed' },
+  { id: 'high', label: 'High', draftScale: 0.75, settledScale: 1.5, approxDpi: 300, desc: 'Sharper zoomed canvas' },
+  { id: 'ultra', label: 'Ultra', draftScale: 1.0, settledScale: 3.0, approxDpi: 600, desc: 'Max detail (capped 24 MP)' },
+];
+
+export function loadPreviewQuality(): PreviewQuality {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.previewQuality);
+    if (raw === 'fast' || raw === 'balanced' || raw === 'high' || raw === 'ultra') return raw;
+    return 'balanced';
+  } catch {
+    return 'balanced';
+  }
+}
+
+export function savePreviewQuality(quality: PreviewQuality): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.previewQuality, quality);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function createDefaultScene(): LabelScene {
   return {
     label: { w: 50, h: 40 },
     bleed: false,
-    dither: 'threshold',
+    dither: loadDefaultDither(),
     density: 6,
     speed: 3,
     nup: {
@@ -435,6 +508,8 @@ const DEFAULT_NUP = {
 };
 
 export const BUILTIN_SHEET_PRESETS: Array<import('../types/studio').SheetPreset> = [
+  { id: 'sp_210x7450', name: 'Roll 210mm × 7.45m', w: 210, h: 297, rollLengthM: 7.45, density: 5, speed: 3, dither: 'floyd', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
+  { id: 'sp_57x18000', name: 'Roll 57mm × 18m', w: 57, h: 80, rollLengthM: 18, density: 6, speed: 3, dither: 'threshold', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_50x40', name: 'Shipping 50×40', w: 50, h: 40, density: 6, speed: 3, dither: 'threshold', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_50x30', name: 'Compact 50×30', w: 50, h: 30, density: 6, speed: 3, dither: 'threshold', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },
   { id: 'sp_50x80', name: 'Photo 50×80', w: 50, h: 80, density: 5, speed: 2, dither: 'floyd', bleed: false, nup: { ...DEFAULT_NUP }, builtin: true, createdAt: 0 },

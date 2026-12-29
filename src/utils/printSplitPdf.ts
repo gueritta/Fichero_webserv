@@ -1,11 +1,59 @@
 import { jsPDF } from 'jspdf';
 import type { LabelScene } from '../types/studio';
-import { DOTS_PER_MM } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_MM } from '../types/studio';
 import { renderScene } from '../engine/thermalEngine';
 import { MAX_RECOMMENDED_ROLL_M } from './printPresets';
 
-const MAX_MASTER_CANVAS_PIXELS = 16_000_000;
+const MAX_MASTER_CANVAS_PIXELS = 64_000_000;
 const MAX_MASTER_CANVAS_SIDE = 16_384;
+export const EXPORT_DPI_OPTIONS = [203, 300, 600, 1200] as const;
+export const PDF_EXPORT_DPI = 600;
+const MM_PER_INCH = 25.4;
+const NATIVE_DPI = DOTS_PER_MM * MM_PER_INCH;
+
+/** Scale factor relative to native DOTS_PER_MM needed to hit full target DPI without upscaling. */
+export function computePdfScaleFactor(
+  widthMm: number,
+  heightMm: number,
+  targetDpi: number = PDF_EXPORT_DPI
+): { scaleFactor: number; effectiveDpi: number; downscaled: boolean } {
+  const desiredFactor = Math.max(1, targetDpi / Math.max(1, NATIVE_DPI));
+  const rawW = widthMm * DOTS_PER_MM * desiredFactor;
+  const rawH = heightMm * DOTS_PER_MM * desiredFactor;
+
+  let safety = 1;
+  if (rawW > MAX_MASTER_CANVAS_SIDE) safety = Math.min(safety, MAX_MASTER_CANVAS_SIDE / rawW);
+  if (rawH > MAX_MASTER_CANVAS_SIDE) safety = Math.min(safety, MAX_MASTER_CANVAS_SIDE / rawH);
+  const rawPx = rawW * rawH;
+  if (rawPx > MAX_MASTER_CANVAS_PIXELS) {
+    safety = Math.min(safety, Math.sqrt(MAX_MASTER_CANVAS_PIXELS / rawPx));
+  }
+
+  const scaleFactor = desiredFactor * safety;
+  return {
+    scaleFactor,
+    effectiveDpi: Math.round(scaleFactor * NATIVE_DPI),
+    downscaled: safety < 0.999,
+  };
+}
+
+/** Return exact target output pixel dimensions after applying browser canvas safety caps. */
+export function computeExportPixelInfo(
+  widthMm: number,
+  heightMm: number,
+  targetDpi: number
+): { widthPx: number; heightPx: number; effectiveDpi: number; downscaled: boolean; megapixels: number } {
+  const res = computePdfScaleFactor(widthMm, heightMm, targetDpi);
+  const widthPx = Math.max(16, Math.round(widthMm * DOTS_PER_MM * res.scaleFactor));
+  const heightPx = Math.max(16, Math.round(heightMm * DOTS_PER_MM * res.scaleFactor));
+  return {
+    widthPx,
+    heightPx,
+    effectiveDpi: res.effectiveDpi,
+    downscaled: res.downscaled,
+    megapixels: (widthPx * heightPx) / 1_000_000,
+  };
+}
 
 export interface SplitPlan {
   splitCount: number;
@@ -37,7 +85,7 @@ export function computeSplitPlan(
   copies: number
 ): SplitPlan {
   const count = Math.max(1, Math.min(24, Math.round(splitCount) || 1));
-  const pageW = Math.max(10, Math.min(120, Number(pageWidthMm) || 50));
+  const pageW = Math.max(10, Math.min(MAX_WIDTH_MM, Number(pageWidthMm) || 50));
   const safeLabelW = Math.max(1, labelWmm);
   const safeLabelH = Math.max(1, labelHmm);
   const totalWidthMm = count * pageW;
@@ -64,15 +112,73 @@ export function computeSplitPlan(
 export async function renderSplitStrips(
   scene: LabelScene,
   plan: SplitPlan,
-  options: { copyIndex?: number; serialNumber?: string | null } = {}
+  options: {
+    copyIndex?: number;
+    serialNumber?: string | null;
+    targetDpi?: number;
+    skipContactSheet?: boolean;
+  } = {}
 ): Promise<{
   strips: SplitStrip[];
   contactSheet: HTMLCanvasElement;
   downscaled: boolean;
+  effectiveDpi: number;
 }> {
-  const desiredScaleFactor = plan.totalWidthMm / Math.max(1, scene.label.w);
-  const rawW = plan.totalWidthMm * DOTS_PER_MM;
-  const rawH = plan.stripHeightMm * DOTS_PER_MM;
+  const baseScaleFactor = plan.totalWidthMm / Math.max(1, scene.label.w);
+  const dpiMultiplier = options.targetDpi
+    ? Math.max(1, options.targetDpi / Math.max(1, NATIVE_DPI))
+    : 1;
+  const desiredScaleFactor = baseScaleFactor * dpiMultiplier;
+
+  // For high-DPI exports (skipContactSheet), render each strip individually via region clipping
+  // so multi-strip posters never downsample to fit a single giant master canvas.
+  if (options.targetDpi && options.skipContactSheet) {
+    const stripRawW = plan.pageWidthMm * DOTS_PER_MM * dpiMultiplier;
+    const stripRawH = plan.stripHeightMm * DOTS_PER_MM * dpiMultiplier;
+    let stripSafety = 1;
+    if (stripRawW > MAX_MASTER_CANVAS_SIDE) stripSafety = Math.min(stripSafety, MAX_MASTER_CANVAS_SIDE / stripRawW);
+    if (stripRawH > MAX_MASTER_CANVAS_SIDE) stripSafety = Math.min(stripSafety, MAX_MASTER_CANVAS_SIDE / stripRawH);
+    const stripPx = stripRawW * stripRawH;
+    if (stripPx > MAX_MASTER_CANVAS_PIXELS) {
+      stripSafety = Math.min(stripSafety, Math.sqrt(MAX_MASTER_CANVAS_PIXELS / stripPx));
+    }
+
+    const effScaleFactor = desiredScaleFactor * stripSafety;
+    const effectiveDpi = Math.round(dpiMultiplier * stripSafety * NATIVE_DPI);
+    const stripSceneW = scene.label.w / plan.splitCount;
+    const strips: SplitStrip[] = [];
+
+    for (let i = 0; i < plan.splitCount; i++) {
+      const rendered = await renderScene(scene, {
+        scaleFactor: effScaleFactor,
+        copyIndex: options.copyIndex ?? 0,
+        serialNumber: options.serialNumber ?? null,
+        skipInkLayer: true,
+        region: {
+          xMm: i * stripSceneW,
+          yMm: 0,
+          wMm: stripSceneW,
+          hMm: scene.label.h,
+        },
+      });
+      strips.push({
+        index: i,
+        canvas: rendered.canvas,
+        widthDots: rendered.canvas.width,
+        heightDots: rendered.canvas.height,
+        widthMm: plan.pageWidthMm,
+        heightMm: plan.stripHeightMm,
+      });
+    }
+
+    const empty = document.createElement('canvas');
+    empty.width = 1;
+    empty.height = 1;
+    return { strips, contactSheet: empty, downscaled: stripSafety < 0.999, effectiveDpi };
+  }
+
+  const rawW = plan.totalWidthMm * DOTS_PER_MM * dpiMultiplier;
+  const rawH = plan.stripHeightMm * DOTS_PER_MM * dpiMultiplier;
 
   let safetyFactor = 1;
   if (rawW > MAX_MASTER_CANVAS_SIDE) safetyFactor = Math.min(safetyFactor, MAX_MASTER_CANVAS_SIDE / rawW);
@@ -84,11 +190,13 @@ export async function renderSplitStrips(
 
   const downscaled = safetyFactor < 0.999;
   const effScaleFactor = desiredScaleFactor * safetyFactor;
+  const effectiveDpi = Math.round(dpiMultiplier * safetyFactor * NATIVE_DPI);
 
   const master = await renderScene(scene, {
     scaleFactor: effScaleFactor,
     copyIndex: options.copyIndex ?? 0,
     serialNumber: options.serialNumber ?? null,
+    skipInkLayer: Boolean(options.skipContactSheet),
   });
 
   const masterCanvas = master.canvas;
@@ -120,6 +228,13 @@ export async function renderSplitStrips(
       widthMm: plan.pageWidthMm,
       heightMm: plan.stripHeightMm,
     });
+  }
+
+  if (options.skipContactSheet) {
+    const empty = document.createElement('canvas');
+    empty.width = 1;
+    empty.height = 1;
+    return { strips, contactSheet: empty, downscaled, effectiveDpi };
   }
 
   // Build visual contact sheet showing cut seams and strip numbers
@@ -169,11 +284,16 @@ export async function renderSplitStrips(
     pCtx.restore();
   }
 
-  return { strips, contactSheet, downscaled };
+  return { strips, contactSheet, downscaled, effectiveDpi };
 }
 
 export function exportPagesToPdf(
-  pages: Array<{ canvas: HTMLCanvasElement; widthMm: number; heightMm: number }>,
+  pages: Array<{
+    canvas: HTMLCanvasElement;
+    widthMm: number;
+    heightMm: number;
+    addTextLayer?: (doc: jsPDF) => void;
+  }>,
   filename: string
 ): void {
   if (pages.length === 0) return;
@@ -184,7 +304,9 @@ export function exportPagesToPdf(
     format: [first.widthMm, first.heightMm],
     orientation: firstOrientation,
     compress: true,
+    precision: 16,
   });
+  doc.setProperties({ title: filename });
 
   pages.forEach((page, idx) => {
     const orientation = page.widthMm > page.heightMm ? 'landscape' : 'portrait';
@@ -192,7 +314,8 @@ export function exportPagesToPdf(
       doc.addPage([page.widthMm, page.heightMm], orientation);
     }
     const imgData = page.canvas.toDataURL('image/png');
-    doc.addImage(imgData, 'PNG', 0, 0, page.widthMm, page.heightMm, undefined, 'FAST');
+    doc.addImage(imgData, 'PNG', 0, 0, page.widthMm, page.heightMm, undefined, 'SLOW');
+    page.addTextLayer?.(doc);
   });
 
   doc.save(filename);

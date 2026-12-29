@@ -14,11 +14,17 @@ import {
   type StudioLogSource,
 } from './studioLog';
 import {
+  computePdfScaleFactor,
   exportPagesToPdf,
+  PDF_EXPORT_DPI,
   renderSplitStrips,
   type SplitPlan,
   type SplitStrip,
 } from './printSplitPdf';
+import {
+  addPdfTextLayer,
+  addPdfTextLayerForScene,
+} from './pdfTextLayer';
 import {
   buildBatchPdfFilename,
   buildBatchZipFilename,
@@ -52,6 +58,7 @@ export interface PrintExportContext {
   nativeCanvas: HTMLCanvasElement;
   dims: { w: number; h: number; gsBytes: number; wBytes: number };
   hasCounter: boolean;
+  exportDpi?: number;
   onLogJob: (job: PrintJobLogPayload) => void;
   onLog?: (level: StudioLogLevel, source: StudioLogSource, message: string, detail?: string) => void;
   onToast: (msg: string) => void;
@@ -91,74 +98,140 @@ export async function exportPrintToPdf(ctx: PrintExportContext): Promise<void> {
     nativeCanvas,
     dims,
     hasCounter,
+    exportDpi = PDF_EXPORT_DPI,
     onLogJob,
     onToast,
   } = ctx;
 
   if (splitEnabled && splitStrips.length > 0) {
-    const pages: Array<{ canvas: HTMLCanvasElement; widthMm: number; heightMm: number }> = [];
+    const pages: Array<{
+      canvas: HTMLCanvasElement;
+      widthMm: number;
+      heightMm: number;
+      addTextLayer?: (doc: import('jspdf').jsPDF) => void;
+    }> = [];
     const copyRuns = hasCounter ? copies : 1;
+    const scaleX = splitPlan.totalWidthMm / Math.max(1, scene.label.w);
+    const scaleY = splitPlan.stripHeightMm / Math.max(1, scene.label.h);
+    let effectiveDpi = exportDpi;
     for (let c = 0; c < copyRuns; c++) {
-      const stripSet =
-        c === previewCopyIdx
-          ? splitStrips
-          : (await renderSplitStrips(scene, splitPlan, { copyIndex: c, serialNumber: printer.serial })).strips;
-      for (const s of stripSet) {
-        pages.push({ canvas: s.canvas, widthMm: s.widthMm, heightMm: s.heightMm });
+      const rendered = await renderSplitStrips(scene, splitPlan, {
+        copyIndex: c,
+        serialNumber: printer.serial,
+        targetDpi: exportDpi,
+        skipContactSheet: true,
+      });
+      effectiveDpi = rendered.effectiveDpi;
+      for (const s of rendered.strips) {
+        pages.push({
+          canvas: s.canvas,
+          widthMm: s.widthMm,
+          heightMm: s.heightMm,
+          addTextLayer: (doc) =>
+            addPdfTextLayer(doc, scene, {
+              copyIndex: c,
+              serialNumber: printer.serial,
+              offsetXMm: -s.index * splitPlan.pageWidthMm,
+              scaleX,
+              scaleY,
+              clipWidthMm: s.widthMm,
+              clipHeightMm: s.heightMm,
+            }),
+        });
       }
     }
     exportPagesToPdf(pages, buildSplitPdfFilename(splitPlan.splitCount, splitPlan.pageWidthMm));
+    const sample = pages[0]?.canvas;
+    const resNote = sample ? `${sample.width}×${sample.height} px/strip · ${effectiveDpi} DPI` : `${effectiveDpi} DPI`;
     onLogJob({
       copies,
       mode: 'divide',
       status: 'exported',
-      widthDots: dims.w,
-      heightDots: dims.h,
-      note: `PDF exported (${pages.length} strip page${pages.length === 1 ? '' : 's'})`,
+      widthDots: sample?.width || dims.w,
+      heightDots: sample?.height || dims.h,
+      note: `Full-res PDF + text layer (${pages.length} strip page${pages.length === 1 ? '' : 's'}, ${resNote})`,
       thumbUrl: makeThumbnailDataUrl(nativeCanvas),
     });
-    onToast(`Exported ${pages.length}-page split PDF`);
+    onToast(`Exported ${pages.length}-page full-res PDF with real text (${resNote})`);
     return;
   }
 
+  const pdfRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+
   if (hasCounter && copies > 1) {
-    const pages: Array<{ canvas: HTMLCanvasElement; widthMm: number; heightMm: number }> = [];
+    const pages: Array<{
+      canvas: HTMLCanvasElement;
+      widthMm: number;
+      heightMm: number;
+      addTextLayer?: (doc: import('jspdf').jsPDF) => void;
+    }> = [];
     for (let i = 0; i < copies; i++) {
       const res = await renderScene(scene, {
-        scaleFactor: 1.0,
+        scaleFactor: pdfRes.scaleFactor,
         copyIndex: i,
         serialNumber: printer.serial,
+        skipInkLayer: true,
       });
-      pages.push({ canvas: res.canvas, widthMm: scene.label.w, heightMm: scene.label.h });
+      pages.push({
+        canvas: res.canvas,
+        widthMm: scene.label.w,
+        heightMm: scene.label.h,
+        addTextLayer: (doc) =>
+          addPdfTextLayerForScene(doc, scene, scene.label.w, scene.label.h, i, printer.serial),
+      });
     }
     exportPagesToPdf(pages, buildBatchPdfFilename(copies));
+    const sample = pages[0]?.canvas;
+    const resNote = sample ? `${sample.width}×${sample.height} px · ${pdfRes.effectiveDpi} DPI` : `${pdfRes.effectiveDpi} DPI`;
     onLogJob({
       copies,
       mode: 'batch',
       status: 'exported',
-      widthDots: dims.w,
-      heightDots: dims.h,
-      note: `${copies}-page PDF exported`,
+      widthDots: sample?.width || dims.w,
+      heightDots: sample?.height || dims.h,
+      note: `${copies}-page full-res PDF + text layer (${resNote})`,
       thumbUrl: makeThumbnailDataUrl(nativeCanvas),
     });
-    onToast(`Exported ${copies}-page batch PDF`);
+    onToast(`Exported ${copies}-page full-res PDF with real text (${resNote})`);
     return;
   }
 
+  const fullRes = await renderScene(scene, {
+    scaleFactor: pdfRes.scaleFactor,
+    copyIndex: previewCopyIdx,
+    serialNumber: printer.serial,
+    skipInkLayer: true,
+  });
   exportPagesToPdf(
-    [{ canvas: nativeCanvas, widthMm: scene.label.w, heightMm: scene.label.h }],
+    [
+      {
+        canvas: fullRes.canvas,
+        widthMm: scene.label.w,
+        heightMm: scene.label.h,
+        addTextLayer: (doc) =>
+          addPdfTextLayerForScene(
+            doc,
+            scene,
+            scene.label.w,
+            scene.label.h,
+            previewCopyIdx,
+            printer.serial
+          ),
+      },
+    ],
     buildSinglePdfFilename(scene.label.w, scene.label.h)
   );
+  const resNote = `${fullRes.canvas.width}×${fullRes.canvas.height} px · ${pdfRes.effectiveDpi} DPI`;
   onLogJob({
     copies,
     mode: scene.nup.enabled ? 'nup' : 'single',
     status: 'exported',
-    widthDots: dims.w,
-    heightDots: dims.h,
-    note: 'PDF exported',
+    widthDots: fullRes.canvas.width,
+    heightDots: fullRes.canvas.height,
+    note: `Full-res PDF + text layer (${resNote})`,
     thumbUrl: makeThumbnailDataUrl(nativeCanvas),
   });
-  onToast('Exported label to PDF');
+  onToast(`Exported full-res PDF with real text (${resNote})`);
 }
 
 export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<void> {
@@ -166,45 +239,64 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
     scene,
     printer,
     copies,
+    previewCopyIdx,
     splitEnabled,
+    splitPlan,
     splitStrips,
     nativeCanvas,
     dims,
     hasCounter,
+    exportDpi = PDF_EXPORT_DPI,
     onLogJob,
     onToast,
   } = ctx;
 
   if (splitEnabled && splitStrips.length > 0) {
     const zip = new JSZip();
-    for (const strip of splitStrips) {
+    const rendered = await renderSplitStrips(scene, splitPlan, {
+      copyIndex: previewCopyIdx,
+      serialNumber: printer.serial,
+      targetDpi: exportDpi,
+      skipContactSheet: true,
+    });
+    for (const strip of rendered.strips) {
       const blob = await canvasToBlob(strip.canvas);
-      zip.file(`strip_${strip.index + 1}_of_${splitStrips.length}.png`, blob);
+      zip.file(`strip_${strip.index + 1}_of_${rendered.strips.length}.png`, blob);
     }
     zip.file('contact_sheet.png', await canvasToBlob(nativeCanvas));
     const out = await zip.generateAsync({ type: 'blob' });
-    downloadBlob(out, buildSplitZipFilename(splitStrips.length));
+    downloadBlob(out, buildSplitZipFilename(rendered.strips.length));
+    const sample = rendered.strips[0]?.canvas;
     onLogJob({
       copies,
       mode: 'divide',
       status: 'exported',
-      widthDots: dims.w,
-      heightDots: dims.h,
-      note: `${splitStrips.length} split strips ZIP exported`,
+      widthDots: sample?.width || dims.w,
+      heightDots: sample?.height || dims.h,
+      note: `${rendered.strips.length} split strips ZIP exported (${rendered.effectiveDpi} DPI)`,
       thumbUrl: makeThumbnailDataUrl(nativeCanvas),
     });
-    onToast(`Exported ${splitStrips.length}-strip ZIP archive`);
+    onToast(`Exported ${rendered.strips.length}-strip ZIP (${rendered.effectiveDpi} DPI)`);
     return;
   }
 
+  const pngRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+
   if (hasCounter && copies > 1) {
     const zip = new JSZip();
+    let sampleW = dims.w;
+    let sampleH = dims.h;
     for (let i = 0; i < copies; i++) {
       const res = await renderScene(scene, {
-        scaleFactor: 1.0,
+        scaleFactor: pngRes.scaleFactor,
         copyIndex: i,
         serialNumber: printer.serial,
+        skipInkLayer: true,
       });
+      if (i === 0) {
+        sampleW = res.canvas.width;
+        sampleH = res.canvas.height;
+      }
       zip.file(`label_${String(i + 1).padStart(3, '0')}.png`, await canvasToBlob(res.canvas));
     }
     const out = await zip.generateAsync({ type: 'blob' });
@@ -213,77 +305,106 @@ export async function exportPrintToPngOrZip(ctx: PrintExportContext): Promise<vo
       copies,
       mode: 'batch',
       status: 'exported',
-      widthDots: dims.w,
-      heightDots: dims.h,
-      note: `${copies} stamped PNGs exported`,
+      widthDots: sampleW,
+      heightDots: sampleH,
+      note: `${copies} stamped PNGs exported (${sampleW}×${sampleH} px · ${pngRes.effectiveDpi} DPI)`,
       thumbUrl: makeThumbnailDataUrl(nativeCanvas),
     });
-    onToast(`Exported ${copies} stamped labels as ZIP`);
+    onToast(`Exported ${copies} PNGs at ${pngRes.effectiveDpi} DPI`);
     return;
   }
 
-  const blob = await canvasToBlob(nativeCanvas);
-  downloadBlob(blob, buildSinglePngFilename(scene.label.w, scene.label.h, dims.w, dims.h));
+  const fullRes = await renderScene(scene, {
+    scaleFactor: pngRes.scaleFactor,
+    copyIndex: previewCopyIdx,
+    serialNumber: printer.serial,
+    skipInkLayer: true,
+  });
+  const blob = await canvasToBlob(fullRes.canvas);
+  downloadBlob(
+    blob,
+    buildSinglePngFilename(scene.label.w, scene.label.h, fullRes.canvas.width, fullRes.canvas.height)
+  );
   onLogJob({
     copies,
     mode: scene.nup.enabled ? 'nup' : 'single',
     status: 'exported',
-    widthDots: dims.w,
-    heightDots: dims.h,
-    note: '1-bit PNG exported',
+    widthDots: fullRes.canvas.width,
+    heightDots: fullRes.canvas.height,
+    note: `1-bit PNG exported (${fullRes.canvas.width}×${fullRes.canvas.height} px · ${pngRes.effectiveDpi} DPI)`,
     thumbUrl: makeThumbnailDataUrl(nativeCanvas),
   });
-  onToast('Exported native 1-bit PNG');
+  onToast(`Exported ${fullRes.canvas.width}×${fullRes.canvas.height} px PNG (${pngRes.effectiveDpi} DPI)`);
 }
 
 export async function exportPrintToGsV0(ctx: PrintExportContext): Promise<void> {
   const {
     scene,
+    printer,
     copies,
+    previewCopyIdx,
     splitEnabled,
+    splitPlan,
     splitStrips,
     nativeCanvas,
     dims,
+    exportDpi = PDF_EXPORT_DPI,
     onLogJob,
     onToast,
   } = ctx;
 
   if (splitEnabled && splitStrips.length > 0) {
     const zip = new JSZip();
-    splitStrips.forEach((strip) => {
+    const rendered = await renderSplitStrips(scene, splitPlan, {
+      copyIndex: previewCopyIdx,
+      serialNumber: printer.serial,
+      targetDpi: exportDpi,
+      skipContactSheet: true,
+    });
+    rendered.strips.forEach((strip) => {
       const gs = encodeGsV0(strip.canvas);
-      zip.file(`strip_${strip.index + 1}_of_${splitStrips.length}.bin`, gs.bytes);
+      zip.file(`strip_${strip.index + 1}_of_${rendered.strips.length}.bin`, gs.bytes);
     });
     const out = await zip.generateAsync({ type: 'blob' });
-    downloadBlob(out, buildSplitGsV0ZipFilename(splitStrips.length));
+    downloadBlob(out, buildSplitGsV0ZipFilename(rendered.strips.length));
+    const sample = rendered.strips[0]?.canvas;
     onLogJob({
       copies,
       mode: 'divide',
       status: 'exported',
-      widthDots: dims.w,
-      heightDots: dims.h,
-      note: `${splitStrips.length} GS v 0 split strips exported`,
+      widthDots: sample?.width || dims.w,
+      heightDots: sample?.height || dims.h,
+      note: `${rendered.strips.length} GS v 0 split strips exported (${rendered.effectiveDpi} DPI)`,
       thumbUrl: makeThumbnailDataUrl(nativeCanvas),
     });
-    onToast(`Exported ${splitStrips.length} GS v 0 strips`);
+    onToast(`Exported ${rendered.strips.length} GS v 0 strips (${rendered.effectiveDpi} DPI)`);
     return;
   }
 
-  const gs = encodeGsV0(nativeCanvas);
+  const gsRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+  const fullRes = await renderScene(scene, {
+    scaleFactor: gsRes.scaleFactor,
+    copyIndex: previewCopyIdx,
+    serialNumber: printer.serial,
+    skipInkLayer: true,
+  });
+  const gs = encodeGsV0(fullRes.canvas);
   downloadBlob(
     new Blob([new Uint8Array(gs.bytes)], { type: 'application/octet-stream' }),
-    buildSingleGsV0Filename(dims.w, dims.h, scene.density)
+    buildSingleGsV0Filename(fullRes.canvas.width, fullRes.canvas.height, scene.density)
   );
   onLogJob({
     copies,
     mode: scene.nup.enabled ? 'nup' : 'single',
     status: 'exported',
-    widthDots: dims.w,
-    heightDots: dims.h,
-    note: `GS v 0 binary (${Math.round(gs.bytes.length / 1024)} KB)`,
+    widthDots: fullRes.canvas.width,
+    heightDots: fullRes.canvas.height,
+    note: `GS v 0 binary (${fullRes.canvas.width}×${fullRes.canvas.height} dots · ${gsRes.effectiveDpi} DPI · ${Math.round(gs.bytes.length / 1024)} KB)`,
     thumbUrl: makeThumbnailDataUrl(nativeCanvas),
   });
-  onToast(`Exported raw GS v 0 raster (${(gs.bytes.length / 1024).toFixed(1)} KB)`);
+  onToast(
+    `Exported GS v 0 raster ${fullRes.canvas.width}×${fullRes.canvas.height} dots (${gsRes.effectiveDpi} DPI, ${(gs.bytes.length / 1024).toFixed(1)} KB)`
+  );
 }
 
 export async function sendPrintToBridgeOrQueue(
@@ -300,6 +421,7 @@ export async function sendPrintToBridgeOrQueue(
     nativeCanvas,
     dims,
     hasCounter,
+    exportDpi = PDF_EXPORT_DPI,
     onLogJob,
     onLog,
     onToast,
@@ -330,60 +452,83 @@ export async function sendPrintToBridgeOrQueue(
   }
 
   let pages: Array<[string, number, number]>;
+  let sentW = dims.w;
+  let sentH = dims.h;
+  let sentDpi = exportDpi;
   if (splitEnabled && splitStrips.length > 0) {
     pages = [];
     for (let c = 0; c < copies; c++) {
-      const stripSet =
-        hasCounter && c !== previewCopyIdx
-          ? (await renderSplitStrips(scene, splitPlan, { copyIndex: c, serialNumber: printer.serial })).strips
-          : splitStrips;
-      for (const s of stripSet) {
+      const rendered = await renderSplitStrips(scene, splitPlan, {
+        copyIndex: hasCounter ? c : previewCopyIdx,
+        serialNumber: printer.serial,
+        targetDpi: exportDpi,
+        skipContactSheet: true,
+      });
+      sentDpi = rendered.effectiveDpi;
+      for (const s of rendered.strips) {
+        if (pages.length === 0) {
+          sentW = s.canvas.width;
+          sentH = s.canvas.height;
+        }
         pages.push(encodeRasterPage(s.canvas));
       }
     }
   } else if (hasCounter && copies > 1) {
+    const printRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+    sentDpi = printRes.effectiveDpi;
     pages = [];
     for (let i = 0; i < copies; i++) {
       const res = await renderScene(scene, {
-        scaleFactor: 1.0,
+        scaleFactor: printRes.scaleFactor,
         copyIndex: i,
         serialNumber: printer.serial,
+        skipInkLayer: true,
       });
+      if (i === 0) {
+        sentW = res.canvas.width;
+        sentH = res.canvas.height;
+      }
       pages.push(encodeRasterPage(res.canvas));
     }
   } else {
+    const printRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
+    sentDpi = printRes.effectiveDpi;
     const res = await renderScene(scene, {
-      scaleFactor: 1.0,
+      scaleFactor: printRes.scaleFactor,
       copyIndex: previewCopyIdx,
       serialNumber: printer.serial,
+      skipInkLayer: true,
     });
+    sentW = res.canvas.width;
+    sentH = res.canvas.height;
     const page = encodeRasterPage(res.canvas);
     pages = Array.from({ length: copies }, () => page);
   }
 
+  const sentWBytes = Math.ceil(sentW / 8);
   const totalBytes = pages.reduce((sum, p) => sum + p[1] * p[2], 0);
   onLog?.(
     'packet',
     'print',
-    `print → ${transportKind} (${pages.length} page(s))`,
-    `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${pages.length} page(s) · ${dims.wBytes}B×${dims.h} (${totalBytes.toLocaleString()} B)`
+    `print → ${transportKind} (${pages.length} page(s) @ ${sentDpi} DPI)`,
+    `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${pages.length} page(s) · ${sentWBytes}B×${sentH} (${sentW}×${sentH} dots, ${totalBytes.toLocaleString()} B)`
   );
 
   const res = await printerClient.sendPages(pages, 1, mapHardwareDensity(scene.density));
   if (!res.ok) throw new Error(res.error || 'print job failed');
 
-  onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s)`);
+  onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s) @ ${sentDpi} DPI`);
   onLogJob({
     copies,
     mode: splitEnabled ? 'divide' : scene.nup.enabled ? 'nup' : 'single',
     status: 'sent',
-    widthDots: dims.w,
-    heightDots: dims.h,
-    note: `Sent via ${transportKind} (density ${scene.density})`,
+    widthDots: sentW,
+    heightDots: sentH,
+    note: `Sent via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
     thumbUrl,
   });
   onToast(
-    `Sent ${splitEnabled ? `${pages.length} split strip${pages.length === 1 ? '' : 's'}` : `${copies} label(s)`} to printer`
+    `Sent ${splitEnabled ? `${pages.length} split strip${pages.length === 1 ? '' : 's'}` : `${copies} label(s)`} @ ${sentDpi} DPI (${sentW}×${sentH} dots)`
   );
   return 'sent';
 }

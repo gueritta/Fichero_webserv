@@ -10,12 +10,20 @@ import { LeftFlyoutHost } from './components/shell/LeftFlyoutHost';
 import { FloatingBottomDock } from './components/shell/FloatingBottomDock';
 import { StudioToast } from './components/shell/StudioToast';
 import {
+  type DitherMode,
   type LabelScene,
   type MissingAssetFlag,
+  type PreviewQuality,
   type PrintJob,
   SCREEN_PX_PER_MM,
 } from './types/studio';
-import { getClipboardElementCount } from './utils/storage';
+import {
+  getClipboardElementCount,
+  loadDefaultDither,
+  loadPreviewQuality,
+  saveDefaultDither,
+  savePreviewQuality,
+} from './utils/storage';
 import { printerClient } from './utils/printerClient';
 import { useShellLayout } from './hooks/useShellLayout';
 import { usePrinterAndQueue } from './hooks/usePrinterAndQueue';
@@ -26,7 +34,6 @@ import { useCliRunner } from './hooks/useCliRunner';
 import { useStudioShortcuts } from './hooks/useStudioShortcuts';
 import { AddPalette } from './components/AddPalette';
 import { CataloguePanel } from './components/CataloguePanel';
-import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { SnippetsPanel } from './components/SnippetsPanel';
 import { BottomPanel } from './components/BottomPanel';
 import { TopPanel } from './components/TopPanel';
@@ -40,6 +47,8 @@ export default function App() {
   const [missingAssets, setMissingAssets] = useState<MissingAssetFlag[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewInitialMode, setReviewInitialMode] = useState<'label' | 'divide'>('label');
+  const [defaultDither, setDefaultDither] = useState<DitherMode>(() => loadDefaultDither());
+  const [previewQuality, setPreviewQuality] = useState<PreviewQuality>(() => loadPreviewQuality());
 
   // Lightweight refs bridging imperative cross-hook calls without circular dependencies
   const sceneRef = useRef<LabelScene | null>(null);
@@ -105,6 +114,7 @@ export default function App() {
     selectedId,
     setSelectedId,
     serialNumber: pq.printer.serial ?? undefined,
+    previewQuality,
     cropMode: shell.cropMode,
     cutoutMode: shell.cutoutMode,
     eraserMode: shell.eraserMode,
@@ -148,6 +158,25 @@ export default function App() {
   const handleLogJob = useMemo(
     () => pq.createJobLogger(history.scene),
     [pq.createJobLogger, history.scene]
+  );
+
+  const handleChangeDefaultDither = useCallback(
+    (mode: DitherMode) => {
+      setDefaultDither(mode);
+      saveDefaultDither(mode);
+      history.handleUpdateScene({ dither: mode }, 'Default dither model');
+      shell.showToast(`Default dither set to ${mode}`);
+    },
+    [history.handleUpdateScene, shell.showToast]
+  );
+
+  const handleChangePreviewQuality = useCallback(
+    (quality: PreviewQuality) => {
+      setPreviewQuality(quality);
+      savePreviewQuality(quality);
+      shell.showToast(`Workspace preview quality: ${quality}`);
+    },
+    [shell.showToast]
   );
 
   const cli = useCliRunner({
@@ -229,25 +258,6 @@ export default function App() {
         assets.handleInsertSamplePhoto();
         shell.setLeftRailTab(null);
       }}
-      onClose={() => shell.setLeftRailTab(null)}
-    />
-  );
-
-  const renderSheetSetupContent = (isSheet: boolean) => (
-    <SheetSetupPanel
-      isSheet={isSheet}
-      scene={history.scene}
-      sheetPresets={actions.sheetPresets}
-      headWidths={pq.headWidths}
-      serverAssets={assets.serverAssets}
-      unreferencedAssetCount={assets.unreferencedAssetCount}
-      onUpdateScene={history.handleUpdateScene}
-      onTrimHeight={() => void actions.handleTrimHeight()}
-      onApplyPreset={actions.handleApplySheetPreset}
-      onSavePreset={actions.handleSaveSheetPreset}
-      onDeletePreset={actions.handleDeleteSheetPreset}
-      onUploadFont={assets.handleUploadFontFile}
-      onRunAssetGc={() => void assets.handleRunAssetGc()}
       onClose={() => shell.setLeftRailTab(null)}
     />
   );
@@ -443,6 +453,16 @@ export default function App() {
         onRepeatJob={handleRepeatJob}
         onDeleteJob={pq.handleDeleteJob}
         onClearJobs={pq.handleClearJobs}
+        defaultDither={defaultDither}
+        sceneDither={history.scene.dither}
+        previewQuality={previewQuality}
+        serverAssets={assets.serverAssets}
+        unreferencedAssetCount={assets.unreferencedAssetCount}
+        onChangeDefaultDither={handleChangeDefaultDither}
+        onChangePreviewQuality={handleChangePreviewQuality}
+        onUploadFont={assets.handleUploadFontFile}
+        onUploadImage={assets.handleUploadImage}
+        onRunAssetGc={() => void assets.handleRunAssetGc()}
         onToast={shell.showToast}
       />
 
@@ -451,7 +471,6 @@ export default function App() {
         <LeftFlyoutHost
           activeTab={shell.leftRailTab}
           onClose={() => shell.setLeftRailTab(null)}
-          renderSheetSetup={renderSheetSetupContent}
           renderAddPalette={renderAddPaletteContent}
           renderCatalogue={renderCatalogueContent}
           renderSnippets={renderSnippetsContent}
@@ -583,6 +602,19 @@ export default function App() {
         scene={history.scene}
         printer={pq.printer}
         initialMode={reviewInitialMode}
+        rollTracker={actions.rollTracker}
+        sheetPresets={actions.sheetPresets}
+        headWidths={pq.headWidths}
+        onUpdateScene={history.handleUpdateScene}
+        onTrimHeight={() => void actions.handleTrimHeight()}
+        onApplySheetPreset={actions.handleApplySheetPreset}
+        onSaveSheetPreset={actions.handleSaveSheetPreset}
+        onDeleteSheetPreset={actions.handleDeleteSheetPreset}
+        onSelectRollPreset={actions.handleSelectRollPreset}
+        onToggleRollResetOnApply={actions.handleToggleRollResetOnApply}
+        onManualResetRoll={actions.handleManualResetRoll}
+        onChangeRollTotalLengthM={actions.handleChangeRollTotalLengthM}
+        onConsumeRollLength={actions.handleConsumeRollLength}
         onClose={() => setReviewOpen(false)}
         onUpdateQuality={(patch) => history.handleUpdateScene(patch)}
         onLogJob={handleLogJob}

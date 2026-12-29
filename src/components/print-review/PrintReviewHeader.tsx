@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Binary,
   Bookmark,
   ChevronDown,
+  Copy,
   Download,
   FileText,
   Minus,
@@ -11,9 +13,11 @@ import {
   Printer,
   X,
 } from 'lucide-react';
+import type { PrinterStatus } from '../../types/studio';
 import type { PrintPreset } from '../../utils/printPresets';
 import type { SplitPlan } from '../../utils/printSplitPdf';
 import { AnchoredPopover } from '../shell/AnchoredPopover';
+import { COPIES_RANGE } from './printReviewConfig';
 import { PrintPresetsSection } from './PrintPresetsSection';
 
 export interface PrintReviewHeaderProps {
@@ -22,12 +26,13 @@ export interface PrintReviewHeaderProps {
   splitPlan: SplitPlan;
   dims: { w: number; h: number; gsBytes: number; wBytes: number };
   disabled: boolean;
-  printerConnected: boolean;
+  printer: PrinterStatus;
   splitStripCount: number;
   totalPrintPages: number;
   copies: number;
   hasCounter: boolean;
   presets: PrintPreset[];
+  onChangeCopies: (copies: number) => void;
   onToggleSplit: (enabled: boolean) => void;
   onChangeSplitCount: (count: number) => void;
   onSendToBridge: () => void;
@@ -50,12 +55,13 @@ export const PrintReviewHeader: React.FC<PrintReviewHeaderProps> = ({
   splitPlan,
   dims,
   disabled,
-  printerConnected,
+  printer,
   splitStripCount,
   totalPrintPages,
   copies,
   hasCounter,
   presets,
+  onChangeCopies,
   onToggleSplit,
   onChangeSplitCount,
   onSendToBridge,
@@ -70,6 +76,7 @@ export const PrintReviewHeader: React.FC<PrintReviewHeaderProps> = ({
   onClose,
 }) => {
   const [countDraft, setCountDraft] = useState(String(Math.max(2, splitCount)));
+  const [copiesDraft, setCopiesDraft] = useState(String(copies));
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const presetsRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +85,30 @@ export const PrintReviewHeader: React.FC<PrintReviewHeaderProps> = ({
   useEffect(() => {
     setCountDraft(String(Math.max(2, splitCount)));
   }, [splitCount]);
+
+  useEffect(() => {
+    setCopiesDraft(String(copies));
+  }, [copies]);
+
+  const clampCopies = (n: number) =>
+    Math.max(COPIES_RANGE.min, Math.min(COPIES_RANGE.max, Math.round(n) || 1));
+
+  const commitCopies = (raw: string) => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || raw.trim() === '') {
+      setCopiesDraft(String(copies));
+      return;
+    }
+    const next = clampCopies(parsed);
+    setCopiesDraft(String(next));
+    onChangeCopies(next);
+  };
+
+  const stepCopies = (delta: number) => {
+    const next = clampCopies(copies + delta);
+    setCopiesDraft(String(next));
+    onChangeCopies(next);
+  };
 
   const commitCount = (raw: string) => {
     const parsed = Number(raw);
@@ -94,6 +125,18 @@ export const PrintReviewHeader: React.FC<PrintReviewHeaderProps> = ({
     const next = clampSplitCount(Math.max(2, splitCount) + delta);
     onChangeSplitCount(next);
   };
+
+  const printerConnected = printer.connected;
+  const isLowBattery =
+    printer.connected &&
+    printer.batteryPct !== null &&
+    printer.batteryPct <= printer.lowBatteryThreshold;
+
+  const printerTitle = !printer.connected
+    ? 'Printer bridge offline — stage in queue, or export full-res PDF, PNG, or GS v 0.'
+    : isLowBattery
+    ? `Low battery (${printer.batteryPct}%) — charge before printing multi-copy or split runs.`
+    : `Connected · Battery ${printer.batteryPct ?? '—'}% · SN ${printer.serial || '—'}`;
 
   const printLabel = printerConnected
     ? splitEnabled
@@ -120,20 +163,136 @@ export const PrintReviewHeader: React.FC<PrintReviewHeaderProps> = ({
 
   return (
     <header className="shrink-0 px-2 sm:px-4 py-2 border-b border-[#292c34] bg-[#141519] flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 min-w-0 relative z-30">
-      {/* Title & dimensions (shown on md+ so narrow viewports stay strictly one line) */}
-      <div className="hidden md:block min-w-0 flex-1 pr-2">
-        <h2 className="text-[14px] font-semibold text-[#eceef2] truncate leading-tight">
-          {splitEnabled ? `Print Review — ${splitPlan.splitCount}× Split` : 'Print Review'}
-        </h2>
-        <p className="text-[10.5px] text-[#98a0ae] font-mono tabular-nums truncate">
-          {splitEnabled
-            ? `${splitPlan.pageWidthMm.toFixed(1)}×${splitPlan.stripHeightMm.toFixed(1)} mm/strip · Roll ${splitPlan.totalRollM.toFixed(2)} m`
-            : `${dims.w}×${dims.h} dots · ${dims.wBytes} B/row · ${(dims.gsBytes / 1024).toFixed(1)} KB`}
-        </p>
+      {/* Title, dimensions & printer status */}
+      <div className="hidden md:flex items-center gap-2.5 min-w-0 flex-1 pr-2">
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold text-[#eceef2] truncate leading-tight">
+            {splitEnabled ? `Print Review — ${splitPlan.splitCount}× Split` : 'Print Review'}
+          </h2>
+          <p className="text-[10.5px] text-[#98a0ae] font-mono tabular-nums truncate">
+            {splitEnabled
+              ? `${splitPlan.pageWidthMm.toFixed(1)}×${splitPlan.stripHeightMm.toFixed(1)} mm/strip · Roll ${splitPlan.totalRollM.toFixed(2)} m`
+              : `${dims.w}×${dims.h} dots · ${dims.wBytes} B/row · ${(dims.gsBytes / 1024).toFixed(1)} KB`}
+          </p>
+        </div>
+
+        {/* Printer status indicator (moved from Printer & Job section) */}
+        <div
+          title={printerTitle}
+          className={`shrink-0 px-2 py-1 rounded-md border text-[10.5px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+            !printer.connected
+              ? 'bg-[#231d19] border-[#5a3926] text-[#f0c7a8]'
+              : isLowBattery
+              ? 'bg-[#2a1c1c] border-[#6e3333] text-[#f5b7b7]'
+              : 'bg-[#17211b] border-[#274634] text-[#9ee0b8]'
+          }`}
+        >
+          {!printer.connected ? (
+            <>
+              <AlertTriangle className="w-3 h-3 shrink-0 text-[#e85d2a]" />
+              <span className="hidden lg:inline">Offline</span>
+            </>
+          ) : isLowBattery ? (
+            <>
+              <AlertTriangle className="w-3 h-3 shrink-0 text-red-400" />
+              <span className="font-mono tabular-nums">Low {printer.batteryPct}%</span>
+            </>
+          ) : (
+            <>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <span className="hidden xl:inline font-mono tabular-nums">
+                {printer.batteryPct ?? '—'}%{printer.serial ? ` · ${printer.serial}` : ''}
+              </span>
+              <span className="xl:hidden font-mono tabular-nums">
+                {printer.batteryPct ?? '—'}%
+              </span>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Controls & actions — strictly single line */}
       <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 min-w-0 shrink-0">
+        {/* Compact mobile printer warning dot/icon */}
+        <span
+          title={printerTitle}
+          aria-label={printerTitle}
+          className={`md:hidden w-7 h-7 rounded-lg border inline-flex items-center justify-center shrink-0 ${
+            !printer.connected
+              ? 'bg-[#231d19] border-[#5a3926] text-[#e85d2a]'
+              : isLowBattery
+              ? 'bg-[#2a1c1c] border-[#6e3333] text-red-400'
+              : 'bg-[#17211b] border-[#274634]'
+          }`}
+        >
+          {!printer.connected || isLowBattery ? (
+            <AlertTriangle className="w-3.5 h-3.5" />
+          ) : (
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          )}
+        </span>
+
+        {/* Copies stepper (moved from Printer & Job section) */}
+        <div
+          className="flex flex-nowrap items-center h-[32px] px-0.5 rounded-lg bg-[#0e0f12] border border-[#292c34] shrink-0"
+          title={`Copies (${COPIES_RANGE.min}–${COPIES_RANGE.max})`}
+        >
+          <span className="hidden xl:inline-flex items-center gap-1 pl-1.5 pr-1 text-[10.5px] text-[#98a0ae] select-none">
+            <Copy className="w-3 h-3 shrink-0" />
+            <span>Copies</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => stepCopies(-1)}
+            disabled={copies <= COPIES_RANGE.min}
+            aria-label="Decrease copies"
+            title="Decrease copies"
+            className="w-6 h-7 flex items-center justify-center rounded text-[#c5cbd6] hover:text-white hover:bg-[#2a2e38] disabled:opacity-35 transition-colors"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={COPIES_RANGE.min}
+            max={COPIES_RANGE.max}
+            step={1}
+            aria-label="Copies"
+            value={copiesDraft}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCopiesDraft(val);
+              const parsed = Number(val);
+              if (
+                val !== '' &&
+                Number.isFinite(parsed) &&
+                parsed >= COPIES_RANGE.min &&
+                parsed <= COPIES_RANGE.max
+              ) {
+                onChangeCopies(Math.round(parsed));
+              }
+            }}
+            onBlur={(e) => commitCopies(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitCopies(copiesDraft);
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
+            className="w-7 sm:w-8 h-7 bg-transparent text-center font-mono text-[11.5px] font-semibold tabular-nums text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+          />
+          <button
+            type="button"
+            onClick={() => stepCopies(1)}
+            disabled={copies >= COPIES_RANGE.max}
+            aria-label="Increase copies"
+            title="Increase copies"
+            className="w-6 h-7 flex items-center justify-center rounded text-[#c5cbd6] hover:text-white hover:bg-[#2a2e38] disabled:opacity-35 transition-colors"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+
         {/* Single / Split switcher — count stepper is masked unless Split is active (min 2) */}
         <div className="flex flex-nowrap items-center p-0.5 rounded-lg bg-[#0e0f12] border border-[#292c34] gap-0.5 shrink-0">
           <button

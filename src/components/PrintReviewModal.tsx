@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { CounterElement, DitherMode, LabelScene, PrinterStatus } from '../types/studio';
+import { MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type RollTrackerState, type SheetPreset } from '../types/studio';
+import type { HeadWidths } from '../utils/printerClient';
 import { makeThumbnailDataUrl } from '../engine/thermalEngine';
 import type {
   PacketTelemetry,
@@ -7,7 +8,7 @@ import type {
   StudioLogSource,
 } from '../utils/studioLog';
 import type { PrintPreset } from '../utils/printPresets';
-import { computeSplitPlan } from '../utils/printSplitPdf';
+import { computeExportPixelInfo, computeSplitPlan } from '../utils/printSplitPdf';
 import {
   exportPrintToGsV0,
   exportPrintToPdf,
@@ -17,16 +18,30 @@ import {
 } from '../utils/printExport';
 import { usePrintPreviewRenderer } from '../hooks/usePrintPreviewRenderer';
 import { usePrintPresets } from '../hooks/usePrintPresets';
+import { computeSingleJobLengthMm } from '../utils/rollTracker';
+import { loadExportDpi, saveExportDpi } from '../utils/storage';
 import { PrintReviewHeader } from './print-review/PrintReviewHeader';
 import { PrintReviewPreviewPane } from './print-review/PrintReviewPreviewPane';
-import { PrintReviewQualityPanel } from './print-review/PrintReviewQualityPanel';
-import { PrintSplitSection } from './print-review/PrintSplitSection';
+import { PrintSettingsSidebar } from './print-review/PrintSettingsSidebar';
 
 interface PrintReviewModalProps {
   open: boolean;
   scene: LabelScene;
   printer: PrinterStatus;
   initialMode?: 'label' | 'divide';
+  rollTracker: RollTrackerState;
+  sheetPresets: SheetPreset[];
+  headWidths?: HeadWidths | null;
+  onUpdateScene: (patch: Partial<LabelScene>, historyLabel?: string) => void;
+  onTrimHeight: () => void;
+  onApplySheetPreset: (preset: SheetPreset) => void;
+  onSaveSheetPreset: (name: string) => void;
+  onDeleteSheetPreset: (id: string) => void;
+  onSelectRollPreset: (preset: SheetPreset) => void;
+  onToggleRollResetOnApply: (checked: boolean) => void;
+  onManualResetRoll: () => void;
+  onChangeRollTotalLengthM: (meters: number) => void;
+  onConsumeRollLength: (lengthMm: number) => void;
   onClose: () => void;
   onUpdateQuality: (patch: { density?: number; speed?: number; dither?: DitherMode }) => void;
   onLogJob: (job: PrintJobLogPayload) => void;
@@ -40,6 +55,19 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
   scene,
   printer,
   initialMode = 'label',
+  rollTracker,
+  sheetPresets,
+  headWidths = null,
+  onUpdateScene,
+  onTrimHeight,
+  onApplySheetPreset,
+  onSaveSheetPreset,
+  onDeleteSheetPreset,
+  onSelectRollPreset,
+  onToggleRollResetOnApply,
+  onManualResetRoll,
+  onChangeRollTotalLengthM,
+  onConsumeRollLength,
   onClose,
   onUpdateQuality,
   onLogJob,
@@ -52,7 +80,14 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
   const [splitEnabled, setSplitEnabled] = useState(initialMode === 'divide');
   const [splitCount, setSplitCount] = useState(2);
   const [pageWidthMm, setPageWidthMm] = useState(scene.label.w || 50);
+  const [exportDpi, setExportDpi] = useState<number>(() => loadExportDpi());
   const [actionBusy, setActionBusy] = useState(false);
+
+  const handleChangeExportDpi = useCallback((dpi: number) => {
+    const safe = Math.max(100, Math.min(2400, Math.round(dpi) || 600));
+    setExportDpi(safe);
+    saveExportDpi(safe);
+  }, []);
 
   const counterEl = useMemo(
     () =>
@@ -73,7 +108,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
       setSplitEnabled(startSplit);
       if (startSplit) setSplitCount((prev) => Math.max(2, prev));
       setPreviewCopyIdx(0);
-      setPageWidthMm((prev) => (prev >= 10 && prev <= 120 ? prev : scene.label.w || 50));
+      setPageWidthMm((prev) => (prev >= 10 && prev <= MAX_WIDTH_MM ? prev : scene.label.w || 50));
     }
   }, [open, initialMode, scene.label.w]);
 
@@ -136,10 +171,31 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     handleDeletePreset,
   } = usePrintPresets({ open, onApplySettings: applyPresetSettings, onToast });
 
+  const outputPixelInfo = useMemo(
+    () =>
+      computeExportPixelInfo(
+        splitEnabled ? splitPlan.pageWidthMm : scene.label.w,
+        splitEnabled ? splitPlan.stripHeightMm : scene.label.h,
+        exportDpi
+      ),
+    [splitEnabled, splitPlan.pageWidthMm, splitPlan.stripHeightMm, scene.label.w, scene.label.h, exportDpi]
+  );
+
+  const headerDims = useMemo(() => {
+    const wBytes = Math.ceil(outputPixelInfo.widthPx / 8);
+    return {
+      w: outputPixelInfo.widthPx,
+      h: outputPixelInfo.heightPx,
+      wBytes,
+      gsBytes: 8 + wBytes * outputPixelInfo.heightPx,
+    };
+  }, [outputPixelInfo]);
+
   if (!open) return null;
 
   const busy = rendering || actionBusy;
   const totalPrintPages = splitEnabled ? splitPlan.splitCount * copies : copies;
+  const requiredLengthMm = computeSingleJobLengthMm(scene, copies, splitEnabled, splitPlan);
 
   const buildExportCtx = () => {
     if (!nativeCanvas) return null;
@@ -154,6 +210,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
       nativeCanvas,
       dims,
       hasCounter: Boolean(counterEl),
+      exportDpi,
       onLogJob,
       onLog,
       onToast,
@@ -192,7 +249,10 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     if (!ctx) return;
     try {
       setActionBusy(true);
-      await sendPrintToBridgeOrQueue(ctx);
+      const outcome = await sendPrintToBridgeOrQueue(ctx);
+      if (outcome === 'sent') {
+        onConsumeRollLength(requiredLengthMm);
+      }
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -223,14 +283,18 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
         splitEnabled={splitEnabled}
         splitCount={splitCount}
         splitPlan={splitPlan}
-        dims={dims}
+        dims={headerDims}
         disabled={busy || !nativeCanvas}
-        printerConnected={printer.connected}
+        printer={printer}
         splitStripCount={splitStrips.length}
         totalPrintPages={totalPrintPages}
         copies={copies}
         hasCounter={Boolean(counterEl)}
         presets={presets}
+        onChangeCopies={(n) => {
+          setCopies(n);
+          if (previewCopyIdx >= n) setPreviewCopyIdx(n - 1);
+        }}
         onToggleSplit={handleToggleSplit}
         onChangeSplitCount={handleChangeSplitCount}
         onSendToBridge={handleSendToBridge}
@@ -273,31 +337,34 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
           onChangePreviewCopyIdx={setPreviewCopyIdx}
         />
 
-        <aside className="w-full md:w-[300px] lg:w-[310px] shrink-0 border-t md:border-t-0 md:border-l border-[#292c34] bg-[#17181c] p-4 flex flex-col gap-3.5 md:overflow-y-auto">
-          <PrintReviewQualityPanel
-            printer={printer}
-            copies={copies}
-            density={scene.density}
-            speed={scene.speed}
-            onChangeCopies={(n) => {
-              setCopies(n);
-              if (previewCopyIdx >= n) setPreviewCopyIdx(n - 1);
-            }}
-            onUpdateQuality={onUpdateQuality}
-          />
-
-          <PrintSplitSection
-            enabled={splitEnabled}
-            splitCount={Math.max(2, splitCount)}
-            pageWidthMm={pageWidthMm}
-            copies={copies}
-            plan={splitPlan}
-            downscaled={downscaled}
-            onToggleEnabled={handleToggleSplit}
-            onChangeSplitCount={handleChangeSplitCount}
-            onChangePageWidthMm={setPageWidthMm}
-          />
-        </aside>
+        <PrintSettingsSidebar
+          scene={scene}
+          copies={copies}
+          requiredLengthMm={requiredLengthMm}
+          rollTracker={rollTracker}
+          sheetPresets={sheetPresets}
+          headWidths={headWidths}
+          splitEnabled={splitEnabled}
+          splitCount={Math.max(2, splitCount)}
+          pageWidthMm={pageWidthMm}
+          splitPlan={splitPlan}
+          downscaled={downscaled}
+          exportDpi={exportDpi}
+          onChangeExportDpi={handleChangeExportDpi}
+          onUpdateQuality={onUpdateQuality}
+          onUpdateScene={onUpdateScene}
+          onTrimHeight={onTrimHeight}
+          onApplySheetPreset={onApplySheetPreset}
+          onSaveSheetPreset={onSaveSheetPreset}
+          onDeleteSheetPreset={onDeleteSheetPreset}
+          onSelectRollPreset={onSelectRollPreset}
+          onToggleRollResetOnApply={onToggleRollResetOnApply}
+          onManualResetRoll={onManualResetRoll}
+          onChangeRollTotalLengthM={onChangeRollTotalLengthM}
+          onToggleSplitEnabled={handleToggleSplit}
+          onChangeSplitCount={handleChangeSplitCount}
+          onChangePageWidthMm={setPageWidthMm}
+        />
       </div>
     </div>
   );

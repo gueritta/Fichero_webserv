@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  FontRef,
-  HistoryNode,
-  ImageElement,
-  ImageToolTab,
-  LabelScene,
-  MarkdownElement,
-  MissingAssetFlag,
-  ServerAssetRecord,
-  SvgElement,
+import {
+  DOTS_PER_MM,
+  type FontRef,
+  type HistoryNode,
+  type ImageElement,
+  type ImageToolTab,
+  type LabelScene,
+  type MarkdownElement,
+  type MissingAssetFlag,
+  type PreviewQuality,
+  type ServerAssetRecord,
+  type SvgElement,
 } from '../types/studio';
 import {
   clearImageCacheFor,
@@ -18,7 +20,7 @@ import {
 } from '../engine/thermalEngine';
 import { DEFAULT_CURVE } from '../engine/curveMath';
 import { generateSamplePhotoDataUrl } from '../engine/sampleAssets';
-import { clamp, round1, uid } from '../utils/storage';
+import { clamp, PREVIEW_QUALITY_PRESETS, round1, uid } from '../utils/storage';
 import {
   fetchServerAssets,
   registerUploadedFontFace,
@@ -46,6 +48,7 @@ export interface UseAssetAndPreviewParams {
   selectedId: string | null;
   setSelectedId: React.Dispatch<React.SetStateAction<string | null>>;
   serialNumber?: string;
+  previewQuality?: PreviewQuality;
   cropMode: boolean;
   cutoutMode: boolean;
   eraserMode: boolean;
@@ -72,6 +75,7 @@ export function useAssetAndPreview({
   selectedId,
   setSelectedId,
   serialNumber,
+  previewQuality = 'balanced',
   cropMode,
   cutoutMode,
   eraserMode,
@@ -126,25 +130,41 @@ export function useAssetAndPreview({
     }
   }, []);
 
-  // FR-16 Two-tier progressive 1-bit preview pipeline:
-  // 1) Fast throttled 0.5x draft for live responsiveness while dragging curves/sliders
-  // 2) Full native 1.0x (up to 1648-dot) settled render + telemetry/thumbnail/server validation
+  // FR-16 Two-tier progressive 1-bit preview pipeline driven by workspace previewQuality:
+  // 1) Fast throttled live draft for responsiveness while dragging curves/sliders
+  // 2) Settled render (up to 24 MP / 8192 px cap) + telemetry/thumbnail/server validation
   useEffect(() => {
     if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
     if (previewDraftTimerRef.current) window.clearTimeout(previewDraftTimerRef.current);
+
+    const preset =
+      PREVIEW_QUALITY_PRESETS.find((p) => p.id === previewQuality) ?? PREVIEW_QUALITY_PRESETS[1];
+    const clampScale = (desiredScale: number, maxPx: number, maxSide: number) => {
+      const rawW = scene.label.w * DOTS_PER_MM * desiredScale;
+      const rawH = scene.label.h * DOTS_PER_MM * desiredScale;
+      let s = 1;
+      if (rawW > maxSide) s = Math.min(s, maxSide / rawW);
+      if (rawH > maxSide) s = Math.min(s, maxSide / rawH);
+      const rawArea = rawW * rawH;
+      if (rawArea > maxPx) s = Math.min(s, Math.sqrt(maxPx / rawArea));
+      return Math.max(0.2, desiredScale * s);
+    };
+
+    const draftScale = clampScale(preset.draftScale, 6_000_000, 4096);
+    const settledScale = clampScale(preset.settledScale, 24_000_000, 8192);
 
     const DRAFT_THROTTLE_MS = 32;
     const settleDelay = cropMode || cutoutMode || eraserMode ? 200 : 140;
     const elapsed = performance.now() - previewDraftLastRunRef.current;
     const draftDelay = elapsed >= DRAFT_THROTTLE_MS ? 0 : DRAFT_THROTTLE_MS - elapsed;
 
-    // Tier 1: Fast responsive 0.5x live draft (no network/GSv0/thumbnail overhead)
+    // Tier 1: Fast responsive live draft (no network/GSv0/thumbnail overhead)
     previewDraftTimerRef.current = window.setTimeout(async () => {
       previewDraftLastRunRef.current = performance.now();
       const seq = ++previewSeqRef.current;
       try {
         const draftRes = await renderScene(scene, {
-          scaleFactor: 0.5,
+          scaleFactor: draftScale,
           copyIndex: 0,
           serialNumber,
           selectedImageId: selectedId,
@@ -158,7 +178,7 @@ export function useAssetAndPreview({
       }
     }, draftDelay);
 
-    // Tier 2: Full native 1.0x printer-resolution settled render
+    // Tier 2: Settled render at selected workspace preview quality
     previewTimerRef.current = window.setTimeout(async () => {
       previewAbortRef.current?.abort();
       const controller = new AbortController();
@@ -191,7 +211,7 @@ export function useAssetAndPreview({
       const t0 = performance.now();
       try {
         const res = await renderScene(scene, {
-          scaleFactor: 1.0,
+          scaleFactor: settledScale,
           copyIndex: 0,
           serialNumber,
           selectedImageId: selectedId,
@@ -206,7 +226,7 @@ export function useAssetAndPreview({
         const gsEst = encodeGsV0(res.canvas);
         setPacketTelemetry({
           ts: Date.now(),
-          label: `${scene.label.w}×${scene.label.h} mm (native 1.0×)`,
+          label: `${scene.label.w}×${scene.label.h} mm (${preset.label} ${settledScale.toFixed(1)}×)`,
           widthDots: res.widthDots,
           heightDots: res.heightDots,
           wBytes,
@@ -249,6 +269,7 @@ export function useAssetAndPreview({
     scene,
     selectedId,
     serialNumber,
+    previewQuality,
     cropMode,
     cutoutMode,
     eraserMode,
@@ -278,7 +299,7 @@ export function useAssetAndPreview({
         naturalH: natH,
         image: {
           curve: DEFAULT_CURVE.map((p) => [p[0], p[1]]),
-          dither: 'floyd',
+          dither: 'inherit',
           filter: 'none',
           fit: 'contain',
           thresholdBias: 0,
@@ -318,7 +339,7 @@ export function useAssetAndPreview({
           naturalH: up.naturalH,
           image: {
             curve: DEFAULT_CURVE.map((p) => [p[0], p[1]]),
-            dither: 'floyd',
+            dither: 'inherit',
             filter: 'none',
             fit: 'contain',
             thresholdBias: 0,

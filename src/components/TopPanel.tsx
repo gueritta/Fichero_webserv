@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { HistoryNode, PrintJob, TopPanelTab } from '../types/studio';
+import type {
+  DitherMode,
+  FontRef,
+  HistoryNode,
+  PreviewQuality,
+  PrintJob,
+  ServerAssetRecord,
+  TopPanelTab,
+} from '../types/studio';
 import type { PacketTelemetry, StudioLogEntry } from '../utils/studioLog';
 import {
   TOP_PANEL_MAX_HEIGHT_RATIO,
@@ -13,6 +21,7 @@ import { TopPanelHeader } from './top-panel/TopPanelHeader';
 import { TopPanelHistoryTab } from './top-panel/TopPanelHistoryTab';
 import { TopPanelQueueTab } from './top-panel/TopPanelQueueTab';
 import { TopPanelTerminalTab } from './top-panel/TopPanelTerminalTab';
+import { TopPanelSettingsTab } from './top-panel/TopPanelSettingsTab';
 
 interface TopPanelProps {
   open: boolean;
@@ -36,6 +45,16 @@ interface TopPanelProps {
   onRepeatJob: (job: PrintJob) => void;
   onDeleteJob: (id: string) => void;
   onClearJobs: () => void;
+  defaultDither: DitherMode;
+  sceneDither: DitherMode;
+  previewQuality: PreviewQuality;
+  serverAssets: ServerAssetRecord[];
+  unreferencedAssetCount: number;
+  onChangeDefaultDither: (mode: DitherMode) => void;
+  onChangePreviewQuality: (quality: PreviewQuality) => void;
+  onUploadFont: (file: File) => Promise<FontRef | null>;
+  onUploadImage: (file: File) => Promise<void>;
+  onRunAssetGc: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -62,6 +81,16 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   onRepeatJob,
   onDeleteJob,
   onClearJobs,
+  defaultDither,
+  sceneDither,
+  previewQuality,
+  serverAssets,
+  unreferencedAssetCount,
+  onChangeDefaultDither,
+  onChangePreviewQuality,
+  onUploadFont,
+  onUploadImage,
+  onRunAssetGc,
   onToast,
 }) => {
   const [termTab, setTermTab] = useState<TerminalSubTab>('console');
@@ -243,6 +272,21 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           onCmdInputChange={setCmdInput}
           onCmdKeyDown={handleKeyDown}
           onSubmitCommand={submitCommand}
+        />
+      )}
+
+      {activeTab === 'settings' && (
+        <TopPanelSettingsTab
+          defaultDither={defaultDither}
+          sceneDither={sceneDither}
+          previewQuality={previewQuality}
+          serverAssets={serverAssets}
+          unreferencedAssetCount={unreferencedAssetCount}
+          onChangeDefaultDither={onChangeDefaultDither}
+          onChangePreviewQuality={onChangePreviewQuality}
+          onUploadFont={onUploadFont}
+          onUploadImage={onUploadImage}
+          onRunAssetGc={onRunAssetGc}
         />
       )}
     </section>

@@ -10,6 +10,7 @@ import {
   SvgElement,
   TextElement,
 } from '../types/studio';
+import { MAX_LABEL_HEIGHT_MM } from '../constants/studioConfig';
 import {
   computeDecoMetrics,
   renderElementDecorations,
@@ -56,24 +57,39 @@ export async function renderScene(
     serialNumber?: string | null;
     selectedImageId?: string | null;
     isDraft?: boolean;
+    /** Optional sub-region in scene mm coordinates for zero-downsampling strip rendering. */
+    region?: { xMm: number; yMm: number; wMm: number; hMm: number };
+    /** Skip building the transparent #ink preview overlay canvas to halve RAM during high-DPI export. */
+    skipInkLayer?: boolean;
   } = {}
 ): Promise<RenderResult> {
   const scaleFactor = options.scaleFactor ?? 0.5;
   const copyIndex = options.copyIndex ?? 0;
   const serialNumber = options.serialNumber ?? null;
   const isDraft = Boolean(options.isDraft);
+  const region = options.region;
+  const skipInkLayer = Boolean(options.skipInkLayer);
   const effScale = DOTS_PER_MM * scaleFactor;
   const warnings: Record<string, string[]> = {};
 
   const renderSingleLabel = async (wMm: number, hMm: number) => {
-    const wPx = Math.max(16, Math.round(wMm * effScale));
-    const hPx = Math.max(16, Math.round(hMm * effScale));
+    const outWMm = region ? region.wMm : wMm;
+    const outHMm = region ? region.hMm : hMm;
+    const offsetX = region ? region.xMm * effScale : 0;
+    const offsetY = region ? region.yMm * effScale : 0;
+    const wPx = Math.max(16, Math.round(outWMm * effScale));
+    const hPx = Math.max(16, Math.round(outHMm * effScale));
     const canvas = document.createElement('canvas');
     canvas.width = wPx;
     canvas.height = hPx;
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, wPx, hPx);
+
+    if (region) {
+      ctx.save();
+      ctx.translate(-offsetX, -offsetY);
+    }
 
     let histogram: number[] | undefined;
 
@@ -351,6 +367,10 @@ export async function renderScene(
       ctx.restore();
     }
 
+    if (region) {
+      ctx.restore();
+    }
+
     // Final label-level 1-bit quantization so text/markdown/shapes/barcodes/SVG match exact burn density
     const fullImg = ctx.getImageData(0, 0, wPx, hPx);
     ditherImageData(fullImg, 'threshold', scene.density, 0);
@@ -364,11 +384,11 @@ export async function renderScene(
     const cols = Math.max(1, Math.min(6, Math.round(nup.cols || 1)));
     const rows = Math.max(1, Math.min(10, Math.round(nup.rows || 1)));
     const tileW = Math.max(8, Math.min(MAX_WIDTH_MM, nup.tileW || 16));
-    const tileH = Math.max(8, Math.min(200, nup.tileH || 25));
+    const tileH = Math.max(8, Math.min(MAX_LABEL_HEIGHT_MM, nup.tileH || 25));
     const gutter = Math.max(0, Math.min(10, nup.gutterMm || 2));
 
     const sheetWmm = Math.min(MAX_WIDTH_MM, cols * tileW + (cols - 1) * gutter);
-    const sheetHmm = Math.min(200, rows * tileH + (rows - 1) * gutter);
+    const sheetHmm = Math.min(MAX_LABEL_HEIGHT_MM, rows * tileH + (rows - 1) * gutter);
 
     const { canvas: tileCanvas, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
     const sheetCanvas = document.createElement('canvas');
@@ -400,9 +420,16 @@ export async function renderScene(
       }
     }
 
+    const emptyInk = () => {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = 1;
+      return c;
+    };
+
     return {
       canvas: sheetCanvas,
-      inkCanvas: buildInkLayerFromMono(sheetCanvas),
+      inkCanvas: skipInkLayer ? emptyInk() : buildInkLayerFromMono(sheetCanvas),
       widthDots: Math.round(sheetWmm * DOTS_PER_MM),
       heightDots: Math.round(sheetHmm * DOTS_PER_MM),
       isContactSheet: false,
@@ -412,11 +439,19 @@ export async function renderScene(
   }
 
   const { canvas, fullImg, histogram } = await renderSingleLabel(scene.label.w, scene.label.h);
+  const inkCanvas = skipInkLayer
+    ? (() => {
+        const c = document.createElement('canvas');
+        c.width = 1;
+        c.height = 1;
+        return c;
+      })()
+    : buildInkLayerFromImageData(fullImg);
   return {
     canvas,
-    inkCanvas: buildInkLayerFromImageData(fullImg),
-    widthDots: Math.round(scene.label.w * DOTS_PER_MM),
-    heightDots: Math.round(scene.label.h * DOTS_PER_MM),
+    inkCanvas,
+    widthDots: Math.round((region ? region.wMm : scene.label.w) * DOTS_PER_MM),
+    heightDots: Math.round((region ? region.hMm : scene.label.h) * DOTS_PER_MM),
     isContactSheet: false,
     histogram,
     warnings,

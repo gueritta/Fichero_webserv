@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ClipboardCopy,
   ClipboardPaste,
-  FileSpreadsheet,
   Grid,
   History,
   Library,
@@ -19,6 +18,7 @@ import {
   Redo2,
   Scan,
   Search,
+  Settings,
   Terminal,
   Undo2,
   Unlock,
@@ -356,6 +356,30 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                   {topPanelOpen && topPanelTab === 'history' ? 'Open' : 'View'}
                 </span>
               </button>
+
+              <div className="my-1 border-t border-[#292c34]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setStatusMenuOpen(false);
+                  onToggleDevicePanel('settings');
+                }}
+                className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
+                  topPanelOpen && topPanelTab === 'settings'
+                    ? 'bg-[#e85d2a]/15 text-white'
+                    : 'hover:bg-[#262932] text-[#eceef2]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Settings className="w-4 h-4 shrink-0 text-[#98a0ae]" />
+                  <span className="text-[12.5px] font-medium truncate">Software Settings</span>
+                </span>
+                <span className="text-[11px] text-[#98a0ae] shrink-0">
+                  {topPanelOpen && topPanelTab === 'settings' ? 'Open' : 'Edit'}
+                </span>
+              </button>
             </AnchoredPopover>
           </div>
         </div>
@@ -416,18 +440,8 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
       {/* Row 2: Creation tools | Edit History (Undo/History/Redo) | Canvas & Zoom controls */}
       <div className="fs-row-tools shrink-0">
-        {/* Left: Core creation & sheet tools */}
+        {/* Left: Core creation tools */}
         <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => onToggleLeftRailTab('sheet')}
-            title="Sheet Setup & Presets"
-            aria-label="Sheet Setup & Presets"
-            aria-pressed={leftRailTab === 'sheet'}
-            className={`fs-tool ${leftRailTab === 'sheet' ? 'is-active' : ''}`}
-          >
-            <FileSpreadsheet />
-          </button>
           <button
             type="button"
             onClick={() => onToggleLeftRailTab('add')}

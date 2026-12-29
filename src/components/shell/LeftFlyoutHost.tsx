@@ -5,7 +5,6 @@ import { LEFT_RAIL_TITLES, type LeftRailTabId } from '../../constants/studioConf
 export interface LeftFlyoutHostProps {
   activeTab: LeftRailTabId | null;
   onClose: () => void;
-  renderSheetSetup: (isSheet: boolean) => React.ReactNode;
   renderAddPalette: (isSheet: boolean) => React.ReactNode;
   renderCatalogue: (isSheet: boolean) => React.ReactNode;
   renderSnippets: (isSheet: boolean) => React.ReactNode;
@@ -14,7 +13,6 @@ export interface LeftFlyoutHostProps {
 export const LeftFlyoutHost: React.FC<LeftFlyoutHostProps> = ({
   activeTab,
   onClose,
-  renderSheetSetup,
   renderAddPalette,
   renderCatalogue,
   renderSnippets,
@@ -23,8 +21,6 @@ export const LeftFlyoutHost: React.FC<LeftFlyoutHostProps> = ({
 
   const renderContent = (isSheet: boolean) => {
     switch (activeTab) {
-      case 'sheet':
-        return renderSheetSetup(isSheet);
       case 'add':
         return renderAddPalette(isSheet);
       case 'catalogue':
@@ -36,7 +32,7 @@ export const LeftFlyoutHost: React.FC<LeftFlyoutHostProps> = ({
 
   return (
     <>
-      {/* Desktop Left Flyout Drawer (Sheet | Add | Catalogue | Snippets) */}
+      {/* Desktop Left Flyout Drawer (Add | Catalogue | Snippets) */}
       {activeTab === 'add' && (
         <>
           <div className="hidden min-[900px]:block fixed inset-0 z-30" onClick={onClose} />
@@ -44,9 +40,6 @@ export const LeftFlyoutHost: React.FC<LeftFlyoutHostProps> = ({
             {renderAddPalette(false)}
           </div>
         </>
-      )}
-      {activeTab === 'sheet' && (
-        <div className="hidden min-[900px]:flex z-10">{renderSheetSetup(false)}</div>
       )}
       {activeTab === 'snippets' && (
         <div className="hidden min-[900px]:flex z-10">{renderSnippets(false)}</div>

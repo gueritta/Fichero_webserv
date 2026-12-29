@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Scissors } from 'lucide-react';
 import { MAX_RECOMMENDED_ROLL_M } from '../../utils/printPresets';
+import { MAX_WIDTH_MM } from '../../types/studio';
 import type { SplitPlan } from '../../utils/printSplitPdf';
 
 export interface PrintSplitSectionProps {
@@ -13,6 +14,7 @@ export interface PrintSplitSectionProps {
   onToggleEnabled: (enabled: boolean) => void;
   onChangeSplitCount: (count: number) => void;
   onChangePageWidthMm: (widthMm: number) => void;
+  bare?: boolean;
 }
 
 export const PrintSplitSection: React.FC<PrintSplitSectionProps> = ({
@@ -25,9 +27,10 @@ export const PrintSplitSection: React.FC<PrintSplitSectionProps> = ({
   onToggleEnabled,
   onChangeSplitCount,
   onChangePageWidthMm,
+  bare = false,
 }) => {
   return (
-    <div className="space-y-2.5 pt-3 border-t border-[#292c34]">
+    <div className={bare ? 'space-y-2.5' : 'space-y-2.5 pt-3 border-t border-[#292c34]'}>
       <label className="flex items-center justify-between text-[12px] font-medium text-[#eceef2] cursor-pointer">
         <span className="flex items-center gap-1.5">
           <Scissors className="w-3.5 h-3.5 text-[#e85d2a]" />
@@ -64,11 +67,11 @@ export const PrintSplitSection: React.FC<PrintSplitSectionProps> = ({
               <input
                 type="number"
                 min={10}
-                max={120}
+                max={MAX_WIDTH_MM}
                 step={0.5}
                 value={pageWidthMm}
                 onChange={(e) => {
-                  const val = Math.max(10, Math.min(120, Number(e.target.value) || 50));
+                  const val = Math.max(10, Math.min(MAX_WIDTH_MM, Number(e.target.value) || 50));
                   onChangePageWidthMm(val);
                 }}
                 className="studio-input font-mono tabular-nums"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  MAX_LABEL_HEIGHT_MM,
   MAX_ZOOM,
   MIN_ZOOM,
 } from '../constants/studioConfig';
@@ -7,6 +8,7 @@ import {
   type ImageToolTab,
   type InspectorTab,
   type LabelScene,
+  MAX_WIDTH_MM,
   SCREEN_PX_PER_MM,
   type TopPanelTab,
 } from '../types/studio';
@@ -16,7 +18,7 @@ import {
   STORAGE_KEYS,
 } from '../utils/storage';
 
-export type LeftRailTab = 'sheet' | 'add' | 'catalogue' | 'snippets' | null;
+export type LeftRailTab = 'add' | 'catalogue' | 'snippets' | null;
 
 export interface UseShellLayoutParams {
   sceneRef: React.MutableRefObject<LabelScene | null>;
@@ -84,7 +86,7 @@ export function useShellLayout({ sceneRef, selectedIdRef }: UseShellLayoutParams
   const [topPanelTab, setTopPanelTab] = useState<TopPanelTab>(() => {
     try {
       const v = localStorage.getItem(STORAGE_KEYS.topPanelTab);
-      return v === 'history' || v === 'queue' || v === 'terminal' ? v : 'queue';
+      return v === 'history' || v === 'queue' || v === 'terminal' || v === 'settings' ? v : 'queue';
     } catch {
       return 'queue';
     }
@@ -146,10 +148,10 @@ export function useShellLayout({ sceneRef, selectedIdRef }: UseShellLayoutParams
     const availW = Math.max(80, vw - padX);
     const availH = Math.max(80, vh - padY);
     const labelW = scene.nup.enabled
-      ? Math.min(50, scene.nup.cols * scene.nup.tileW + Math.max(0, scene.nup.cols - 1) * scene.nup.gutterMm)
+      ? Math.min(MAX_WIDTH_MM, scene.nup.cols * scene.nup.tileW + Math.max(0, scene.nup.cols - 1) * scene.nup.gutterMm)
       : scene.label.w;
     const labelH = scene.nup.enabled
-      ? Math.min(200, scene.nup.rows * scene.nup.tileH + Math.max(0, scene.nup.rows - 1) * scene.nup.gutterMm)
+      ? Math.min(MAX_LABEL_HEIGHT_MM, scene.nup.rows * scene.nup.tileH + Math.max(0, scene.nup.rows - 1) * scene.nup.gutterMm)
       : scene.label.h;
     const sheetW = Math.max(1, labelW * SCREEN_PX_PER_MM);
     const sheetH = Math.max(1, labelH * SCREEN_PX_PER_MM);
