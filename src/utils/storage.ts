@@ -27,6 +27,7 @@ export const STORAGE_KEYS = {
   defaultDither: 'fichero_studio_default_dither_v1',
   exportDpi: 'fichero_studio_export_dpi_v1',
   previewQuality: 'fichero_studio_preview_quality_v1',
+  debugMode: 'fichero_studio_debug_mode_v1',
 };
 
 export function uid(prefix = 'el'): string {
@@ -104,6 +105,22 @@ export function loadPreviewQuality(): PreviewQuality {
 export function savePreviewQuality(quality: PreviewQuality): void {
   try {
     localStorage.setItem(STORAGE_KEYS.previewQuality, quality);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadDebugMode(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.debugMode) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveDebugMode(enabled: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.debugMode, String(enabled));
   } catch {
     // ignore storage errors
   }

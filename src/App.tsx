@@ -11,6 +11,7 @@ import { FloatingBottomDock } from './components/shell/FloatingBottomDock';
 import { StudioToast } from './components/shell/StudioToast';
 import {
   type DitherMode,
+  DOTS_PER_MM,
   type LabelScene,
   type MissingAssetFlag,
   type PreviewQuality,
@@ -19,8 +20,10 @@ import {
 } from './types/studio';
 import {
   getClipboardElementCount,
+  loadDebugMode,
   loadDefaultDither,
   loadPreviewQuality,
+  saveDebugMode,
   saveDefaultDither,
   savePreviewQuality,
 } from './utils/storage';
@@ -49,6 +52,7 @@ export default function App() {
   const [reviewInitialMode, setReviewInitialMode] = useState<'label' | 'divide'>('label');
   const [defaultDither, setDefaultDither] = useState<DitherMode>(() => loadDefaultDither());
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>(() => loadPreviewQuality());
+  const [debugMode, setDebugMode] = useState<boolean>(() => loadDebugMode());
   const [monitorSubTabReq, setMonitorSubTabReq] = useState<{
     subTab: 'overview' | 'link' | 'terminal' | 'queue';
     seq: number;
@@ -60,6 +64,9 @@ export default function App() {
   const cancelPendingPreviewRef = useRef<() => void>(() => {});
   const refreshServerAssetsRef = useRef<() => Promise<void>>(async () => {});
   const adjustRollLengthRef = useRef<(deltaMm: number) => void>(() => {});
+  const onConnectedRef = useRef<() => void>(() => {});
+  const prevConnectedRef = useRef<boolean>(false);
+  const hadPrintWorkRef = useRef<boolean>(false);
 
   const shell = useShellLayout({ sceneRef, selectedIdRef });
 
@@ -79,6 +86,7 @@ export default function App() {
     setEraserMode: shell.setEraserMode,
     cancelPendingPreviewRef,
     onAdjustRollLength: useCallback((deltaMm: number) => adjustRollLengthRef.current(deltaMm), []),
+    onConnected: useCallback(() => onConnectedRef.current(), []),
   });
 
   const onHydrateAssets = useCallback(() => refreshServerAssetsRef.current(), []);
@@ -140,6 +148,77 @@ export default function App() {
 
   cancelPendingPreviewRef.current = assets.cancelPendingPreview;
   refreshServerAssetsRef.current = assets.refreshServerAssets;
+
+  const handleMaskAllPanelsToCanvas = useCallback(() => {
+    shell.setTopPanelOpen(false);
+    shell.setTopPanelExpandedMobile(false);
+    shell.setLeftRailTab(null);
+    shell.setInspectorOpen(false);
+    shell.setBottomOpen(false);
+    shell.setBottomExpandedMobile(false);
+    setReviewOpen(false);
+    pq.setPrinterModalOpen(false);
+    window.requestAnimationFrame(() => shell.fitZoomToStage());
+  }, [
+    shell.setTopPanelOpen,
+    shell.setTopPanelExpandedMobile,
+    shell.setLeftRailTab,
+    shell.setInspectorOpen,
+    shell.setBottomOpen,
+    shell.setBottomExpandedMobile,
+    shell.fitZoomToStage,
+    pq.setPrinterModalOpen,
+  ]);
+
+  onConnectedRef.current = handleMaskAllPanelsToCanvas;
+
+  // When a bridge / WiFi connection completes while the network panel is open,
+  // mask all panels and show the clean default canvas.
+  useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = pq.printer.connected;
+    if (
+      !debugMode &&
+      !wasConnected &&
+      pq.printer.connected &&
+      (pq.printerModalOpen || (shell.topPanelOpen && shell.topPanelTab === 'monitor'))
+    ) {
+      handleMaskAllPanelsToCanvas();
+    }
+  }, [
+    debugMode,
+    pq.printer.connected,
+    pq.printerModalOpen,
+    shell.topPanelOpen,
+    shell.topPanelTab,
+    handleMaskAllPanelsToCanvas,
+  ]);
+
+  const hasPrintWork = pq.hasActiveJob || pq.queuedCount > 0;
+
+  // While on Live Monitor, once active/queued print work becomes empty,
+  // hide the panel and show the clean default canvas with all panels masked.
+  useEffect(() => {
+    const hadWork = hadPrintWorkRef.current;
+    hadPrintWorkRef.current = hasPrintWork;
+    if (
+      !debugMode &&
+      hadWork &&
+      !hasPrintWork &&
+      shell.topPanelOpen &&
+      (shell.topPanelTab === 'monitor' || shell.topPanelTab === 'queue')
+    ) {
+      handleMaskAllPanelsToCanvas();
+      shell.showToast('Print queue empty — back to canvas');
+    }
+  }, [
+    debugMode,
+    hasPrintWork,
+    shell.topPanelOpen,
+    shell.topPanelTab,
+    handleMaskAllPanelsToCanvas,
+    shell.showToast,
+  ]);
 
   // Turn off crop/cutout/eraser overlays when switching selection
   useEffect(() => {
@@ -209,6 +288,46 @@ export default function App() {
     [pq.createJobLogger, history.scene]
   );
 
+  const handleAddCurrentToQueue = useCallback(() => {
+    const scene = history.scene;
+    const widthDots = Math.max(1, Math.round(scene.label.w * DOTS_PER_MM));
+    const heightDots = Math.max(1, Math.round(scene.label.h * DOTS_PER_MM));
+    let thumbUrl: string | undefined;
+    try {
+      if (assets.inkCanvas && assets.inkCanvas.width > 0 && assets.inkCanvas.height > 0) {
+        const t = document.createElement('canvas');
+        const scale = Math.min(1, 160 / assets.inkCanvas.width, 120 / assets.inkCanvas.height);
+        t.width = Math.max(1, Math.round(assets.inkCanvas.width * scale));
+        t.height = Math.max(1, Math.round(assets.inkCanvas.height * scale));
+        const ctx = t.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, t.width, t.height);
+          ctx.drawImage(assets.inkCanvas, 0, 0, t.width, t.height);
+          thumbUrl = t.toDataURL('image/png');
+        }
+      }
+    } catch {
+      thumbUrl = undefined;
+    }
+    const logger = pq.createJobLogger(scene);
+    logger({
+      copies: 1,
+      widthDots,
+      heightDots,
+      mode: scene.nup?.enabled ? 'nup' : 'single',
+      status: 'queued',
+      dpi: Math.round(DOTS_PER_MM * 25.4),
+      pages: 1,
+      transport: pq.transportKind,
+      dither: scene.dither,
+      note: 'Queued while another print job was active',
+      thumbUrl,
+    });
+    pq.appendLog('info', 'print', `Added ${scene.label.w}×${scene.label.h} mm to print queue`);
+    shell.showToast('Added current label to print queue');
+  }, [history.scene, assets.inkCanvas, pq.createJobLogger, pq.transportKind, pq.appendLog, shell.showToast]);
+
   const handleChangeDefaultDither = useCallback(
     (mode: DitherMode) => {
       setDefaultDither(mode);
@@ -224,6 +343,17 @@ export default function App() {
       setPreviewQuality(quality);
       savePreviewQuality(quality);
       shell.showToast(`Workspace preview quality: ${quality}`);
+    },
+    [shell.showToast]
+  );
+
+  const handleChangeDebugMode = useCallback(
+    (enabled: boolean) => {
+      setDebugMode(enabled);
+      saveDebugMode(enabled);
+      shell.showToast(
+        enabled ? 'Debug Mode ON — all menus & states visible' : 'Debug Mode OFF'
+      );
     },
     [shell.showToast]
   );
@@ -424,6 +554,7 @@ export default function App() {
         cancellingPrint={pq.cancellingPrint}
         hasActiveJob={pq.hasActiveJob}
         activeJobPaused={pq.activeJobPaused}
+        debugMode={debugMode}
         deviceName={pq.bleDeviceName || pq.printer.model}
         topPanelOpen={shell.topPanelOpen}
         topPanelTab={shell.topPanelTab}
@@ -464,7 +595,17 @@ export default function App() {
           }
         }}
         onPrintAction={() => pq.handleOpenPrintReview('label')}
-        onAbortPrint={() => void pq.handleCancelPrint()}
+        onAbortPrint={() => {
+          if (pq.activeJob) {
+            void pq.handleAbortJob(pq.activeJob.id);
+          } else {
+            void pq.handleCancelPrint();
+          }
+        }}
+        onPauseResumeActiveJob={() => {
+          if (pq.activeJob) pq.handlePauseResumeJob(pq.activeJob.id);
+        }}
+        onAddToQueue={handleAddCurrentToQueue}
         onToggleLeftRailTab={(tab) => {
           if (tab === 'snippets') {
             shell.setClipboardCount(getClipboardElementCount());
@@ -542,10 +683,12 @@ export default function App() {
         defaultDither={defaultDither}
         sceneDither={history.scene.dither}
         previewQuality={previewQuality}
+        debugMode={debugMode}
         serverAssets={assets.serverAssets}
         unreferencedAssetCount={assets.unreferencedAssetCount}
         onChangeDefaultDither={handleChangeDefaultDither}
         onChangePreviewQuality={handleChangePreviewQuality}
+        onChangeDebugMode={handleChangeDebugMode}
         onUploadFont={assets.handleUploadFontFile}
         onUploadImage={assets.handleUploadImage}
         onRunAssetGc={() => void assets.handleRunAssetGc()}
@@ -733,6 +876,10 @@ export default function App() {
         onForgetWebBle={(deviceId) => void pq.handleForgetWebBle(deviceId)}
         onUseWebBle={pq.handleUseWebBle}
         onUseBridge={pq.handleUseBridge}
+        onOpenSettings={() => {
+          shell.setTopPanelTab('settings');
+          shell.setTopPanelOpen(true);
+        }}
       />
 
       <StudioToast message={shell.toastMsg} />

@@ -46,6 +46,7 @@ export interface UsePrinterAndQueueParams {
   setEraserMode: (v: boolean) => void;
   cancelPendingPreviewRef: React.MutableRefObject<() => void>;
   onAdjustRollLength?: (deltaMm: number) => void;
+  onConnected?: () => void;
 }
 
 export interface RollFeedState {
@@ -71,6 +72,7 @@ export function usePrinterAndQueue({
   setEraserMode,
   cancelPendingPreviewRef,
   onAdjustRollLength,
+  onConnected,
 }: UsePrinterAndQueueParams) {
   const [logs, setLogs] = useState<StudioLogEntry[]>(() => [
     {
@@ -485,7 +487,7 @@ export function usePrinterAndQueue({
   }, []);
 
   const handleConnectWebBle = useCallback(
-    async (acceptAll = false) => {
+    async (acceptAll = true) => {
       setBleError(null);
       setBleDetail(acceptAll ? 'Scanning all Bluetooth devices…' : 'Scanning for nearby printers…');
       try {
@@ -500,8 +502,16 @@ export function usePrinterAndQueue({
         setWebBleTick((n) => n + 1);
         setTransportKind('webble');
         printerClient.setChoice('webble');
+        setPrinter((prev) => ({
+          ...prev,
+          connected: true,
+          model: dev.name || prev.model,
+          lastChecked: Date.now(),
+          lastError: null,
+        }));
         appendLog('info', 'printer', `Connected via Web Bluetooth`, dev.name);
         showToast(`Connected to ${dev.name}`);
+        onConnected?.();
         await refreshRememberedBle();
         await pollPrinter();
       } catch (err) {
@@ -512,7 +522,7 @@ export function usePrinterAndQueue({
         showToast(msg);
       }
     },
-    [pollPrinter, refreshRememberedBle, appendLog, showToast]
+    [pollPrinter, refreshRememberedBle, appendLog, showToast, onConnected]
   );
 
   const handleReconnectWebBle = useCallback(
@@ -528,8 +538,16 @@ export function usePrinterAndQueue({
         setWebBleTick((n) => n + 1);
         setTransportKind('webble');
         printerClient.setChoice('webble');
+        setPrinter((prev) => ({
+          ...prev,
+          connected: true,
+          model: dev.name || prev.model,
+          lastChecked: Date.now(),
+          lastError: null,
+        }));
         appendLog('info', 'printer', `Reconnected via Web Bluetooth`, dev.name);
         showToast(`Connected to ${dev.name}`);
+        onConnected?.();
         await refreshRememberedBle();
         await pollPrinter();
       } catch (err) {
@@ -540,7 +558,7 @@ export function usePrinterAndQueue({
         showToast(msg);
       }
     },
-    [pollPrinter, refreshRememberedBle, appendLog, showToast]
+    [pollPrinter, refreshRememberedBle, appendLog, showToast, onConnected]
   );
 
   const handleDisconnectWebBle = useCallback(async () => {
@@ -591,14 +609,16 @@ export function usePrinterAndQueue({
   const handleFeedRoll = useCallback(
     async (direction: 'forward' | 'reverse', mm: number) => {
       if (rollFeedState?.active) return;
-      if (!printer.connected) {
+      const isOnline =
+        printer.connected || (transportKind === 'webble' && printerClient.isWebBleConnected());
+      if (!isOnline) {
         showToast('Connect a printer first to move the roll');
         return;
       }
       const safeMm = Math.max(1, Math.round(mm));
       const label = safeMm >= 10 ? `${safeMm / 10} cm` : `${safeMm} mm`;
-      const actionVerb = direction === 'forward' ? 'Unroll' : 'Reverse roll';
-      const escCmd = direction === 'forward' ? 'ESC J' : 'ESC K';
+      const actionVerb = direction === 'forward' ? 'Unroll' : 'Retract';
+      const escCmd = direction === 'forward' ? '10 FF FE 01 · 1B 4A n · 10 FF FE 45' : '10 FF FE 01 · 1B 4B n · 10 FF FE 45';
 
       setRollFeedState({ active: true, direction, targetMm: safeMm, movedMm: 0 });
       appendLog(
@@ -625,7 +645,7 @@ export function usePrinterAndQueue({
           showToast(`${actionVerb} failed: ${res.error || 'error'}`);
         } else {
           appendLog('info', 'printer', `${actionVerb} complete (${label})`);
-          showToast(direction === 'forward' ? `Unrolled ${label}` : `Reversed ${label}`);
+          showToast(direction === 'forward' ? `Unrolled ${label}` : `Retracted ${label}`);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

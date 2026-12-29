@@ -249,28 +249,27 @@ export class WebBleTransport {
       return this.connectNative(options.onPhase);
     }
 
+    const showAll = options.acceptAll ?? true;
     const bt = (navigator as unknown as { bluetooth: AnyBluetooth }).bluetooth;
     this.setPhase(
       'scanning',
       null,
       options.onPhase,
-      options.acceptAll
-        ? 'Scanning all nearby Bluetooth devices…'
+      showAll
+        ? 'Scanning all nearby Bluetooth devices (paired & unpaired)…'
         : 'Scanning for nearby thermal printers…'
     );
 
     let picked: AnyBluetooth;
     try {
-      if (options.acceptAll) {
+      if (showAll) {
+        // Show EVERY nearby paired and unpaired Bluetooth/BLE device so printers
+        // that omit FF00 from their advertisement packet or use custom names appear.
         picked = await bt.requestDevice({
           acceptAllDevices: true,
           optionalServices: [SERVICE],
         });
       } else {
-        // Smart printer filter: lets Chrome actively discover unbonded nearby
-        // printers advertising FF00 or known printer name prefixes without
-        // forcing the user to bond in Android Settings first or cluttering the
-        // picker with headphones/TVs. Never auto-opens a second picker on cancel.
         picked = await bt.requestDevice({
           filters: [
             { services: [SERVICE] },
@@ -365,18 +364,28 @@ export class WebBleTransport {
 
     try {
       // First-time Android BLE bonding often drops the initial GATT attempt
-      // right as the system pairing completes; retry once automatically.
+      // right as the system pairing dialog completes; retry automatically so
+      // once paired the printer auto-connects without another tap.
       this.setPhase('connecting', null, onPhase, `Pairing & connecting to ${this.deviceName}…`);
+      const retryDelays = [0, 800, 1500];
       let lastConnectErr: unknown = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < retryDelays.length; attempt++) {
         try {
-          if (attempt > 0) {
-            this.setPhase('connecting', null, onPhase, `Retrying link to ${this.deviceName}…`);
-            await new Promise((r) => setTimeout(r, 650));
+          if (retryDelays[attempt] > 0) {
+            this.setPhase(
+              'connecting',
+              null,
+              onPhase,
+              `Auto-connecting to ${this.deviceName} (${attempt + 1}/${retryDelays.length})…`
+            );
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
           }
           this.server = await this.device.gatt.connect();
-          lastConnectErr = null;
-          break;
+          if (this.device.gatt.connected) {
+            lastConnectErr = null;
+            break;
+          }
+          throw new Error('GATT disconnected immediately after pairing');
         } catch (err) {
           lastConnectErr = err;
         }
@@ -715,9 +724,10 @@ export class WebBleTransport {
   }
 
   /**
-   * Unroll (forward: ESC J n) or reverse (backfeed: ESC K n) the thermal paper roll.
-   * Large distances are chunked into steps of <= 240 dots (~30 mm) so single-byte
-   * ESC/POS step counts never overflow and the user can stop mid-motion.
+   * Unroll (forward: ESC J n) or retract (reverse: ESC K n) the thermal paper roll.
+   * Uses the full hardware-verified FICHERO session envelope:
+   *   wakeup (00 x12) -> enable (10 FF FE 01) -> chunked ESC J/K -> stop (10 FF FE 45)
+   * Without the enable/stop envelope, FICHERO_6181 ignores motor feed commands.
    */
   async feedRoll(
     direction: 'forward' | 'reverse',
@@ -732,18 +742,26 @@ export class WebBleTransport {
     }
     const targetMm = Math.max(1, Math.round(mm));
     const totalDots = Math.max(1, Math.round(targetMm * DOTS_PER_MM));
-    const MAX_STEP_DOTS = 240;
-    const cmdByte = direction === 'forward' ? 0x4a : 0x4b; // ESC J (feed) / ESC K (reverse)
+    // 120 dots (~15 mm) per step avoids overflowing the RX buffer on long feeds
+    // while keeping Stop very responsive.
+    const MAX_STEP_DOTS = 120;
+    const cmdByte = direction === 'forward' ? 0x4a : 0x4b; // ESC J (unroll) / ESC K (retract)
 
     this.printing = true;
     this.feedAbort = false;
     this.discarded = false;
+    this.replyBuf = [];
+    this.credit = 0;
     let sentDots = 0;
+    let sessionOpened = false;
 
     try {
-      // Short wakeup pulse so sleeping printers accept the feed sequence immediately.
-      await this.writeBytes(new Uint8Array(6));
-      await new Promise((r) => setTimeout(r, 40));
+      // Exact verified wakeup + enable handshake matching printPages()
+      await this.writeBytes(new Uint8Array(12));
+      await new Promise((r) => setTimeout(r, 150));
+      await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x01]));
+      await new Promise((r) => setTimeout(r, 150));
+      sessionOpened = true;
 
       while (sentDots < totalDots) {
         if (this.feedAbort) {
@@ -756,10 +774,24 @@ export class WebBleTransport {
         const movedMm = Math.min(targetMm, Math.round((sentDots / DOTS_PER_MM) * 10) / 10);
         onProgress?.(movedMm, targetMm);
         if (sentDots < totalDots) {
-          // Give the stepper motor a brief window to execute & keep Stop responsive.
-          await new Promise((r) => setTimeout(r, 35));
+          // Give the stepper motor time to advance & keep Stop responsive.
+          await new Promise((r) => setTimeout(r, 80));
         }
       }
+
+      if (this.discarded) {
+        const movedMm = Math.round((sentDots / DOTS_PER_MM) * 10) / 10;
+        return {
+          ok: false,
+          movedMm,
+          aborted: false,
+          error:
+            direction === 'reverse'
+              ? 'Printer firmware rejected retract (ESC K). Try shorter steps or check if firmware supports backfeed.'
+              : 'Printer rejected feed command (FF 10).',
+        };
+      }
+
       return { ok: true, movedMm: targetMm, aborted: false, error: '' };
     } catch (e) {
       const movedMm = Math.round((sentDots / DOTS_PER_MM) * 10) / 10;
@@ -770,6 +802,15 @@ export class WebBleTransport {
         error: e instanceof Error ? e.message : String(e),
       };
     } finally {
+      if (sessionOpened) {
+        try {
+          await new Promise((r) => setTimeout(r, 120));
+          await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x45]));
+          await this.waitAck(2000);
+        } catch {
+          // ignore close errors on disconnect
+        }
+      }
       this.printing = false;
       this.feedAbort = false;
     }

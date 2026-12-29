@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bug,
   Database,
   Image as ImageIcon,
   Monitor,
@@ -20,10 +21,12 @@ export interface TopPanelSettingsTabProps {
   defaultDither: DitherMode;
   sceneDither: DitherMode;
   previewQuality: PreviewQuality;
+  debugMode: boolean;
   serverAssets: ServerAssetRecord[];
   unreferencedAssetCount: number;
   onChangeDefaultDither: (mode: DitherMode) => void;
   onChangePreviewQuality: (quality: PreviewQuality) => void;
+  onChangeDebugMode: (enabled: boolean) => void;
   onUploadFont: (file: File) => Promise<FontRef | null>;
   onUploadImage: (file: File) => Promise<void>;
   onRunAssetGc: () => void;
@@ -33,10 +36,12 @@ export const TopPanelSettingsTab: React.FC<TopPanelSettingsTabProps> = ({
   defaultDither,
   sceneDither,
   previewQuality,
+  debugMode,
   serverAssets,
   unreferencedAssetCount,
   onChangeDefaultDither,
   onChangePreviewQuality,
+  onChangeDebugMode,
   onUploadFont,
   onUploadImage,
   onRunAssetGc,
@@ -232,6 +237,47 @@ export const TopPanelSettingsTab: React.FC<TopPanelSettingsTabProps> = ({
               {unreferencedAssetCount} unused
             </span>
           </button>
+        </section>
+
+        {/* Debug Mode */}
+        <section
+          className={`rounded-xl border p-4 space-y-3 transition-colors ${
+            debugMode
+              ? 'bg-amber-500/10 border-amber-500/45'
+              : 'bg-[#1c1e24] border-[#292c34]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bug
+                className={`w-4 h-4 shrink-0 ${
+                  debugMode ? 'text-amber-300' : 'text-[#8e96a6]'
+                }`}
+              />
+              <div className="min-w-0">
+                <h3 className="text-[12.5px] font-semibold text-[#eceef2]">
+                  Debug Mode
+                </h3>
+                <p className="text-[11px] text-[#8e96a6]">
+                  Display all menus, sub-tabs, print states, and conditional items regardless of connection or job context.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={debugMode}
+              onClick={() => onChangeDebugMode(!debugMode)}
+              className={`shrink-0 min-h-[34px] px-3.5 rounded-full text-[11.5px] font-mono font-semibold border transition-colors ${
+                debugMode
+                  ? 'bg-amber-400 text-[#111214] border-amber-200'
+                  : 'bg-[#111214] text-[#98a0ae] border-[#343844] hover:text-white hover:border-[#4c5264]'
+              }`}
+            >
+              {debugMode ? 'ON' : 'OFF'}
+            </button>
+          </div>
         </section>
       </div>
     </div>

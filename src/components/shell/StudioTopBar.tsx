@@ -10,10 +10,13 @@ import {
   History,
   Library,
   ListOrdered,
+  ListPlus,
   Lock,
   Maximize2,
   Minus,
   MoreHorizontal,
+  Pause,
+  Play,
   Plus,
   Printer,
   Redo2,
@@ -42,6 +45,7 @@ export interface StudioTopBarProps {
   cancellingPrint: boolean;
   hasActiveJob?: boolean;
   activeJobPaused?: boolean;
+  debugMode?: boolean;
   deviceName?: string | null;
   topPanelOpen: boolean;
   topPanelTab: TopPanelTab;
@@ -70,6 +74,8 @@ export interface StudioTopBarProps {
   onCloseTopOrToggleInspector: () => void;
   onPrintAction: () => void;
   onAbortPrint: () => void;
+  onPauseResumeActiveJob?: () => void;
+  onAddToQueue?: () => void;
   onToggleLeftRailTab: (tab: LeftRailTabId) => void;
   onCopySelected: () => void;
   onPaste: () => void;
@@ -85,6 +91,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   cancellingPrint,
   hasActiveJob = false,
   activeJobPaused = false,
+  debugMode = false,
   deviceName = null,
   topPanelOpen,
   topPanelTab,
@@ -113,6 +120,8 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   onCloseTopOrToggleInspector,
   onPrintAction,
   onAbortPrint,
+  onPauseResumeActiveJob,
+  onAddToQueue,
   onToggleLeftRailTab,
   onCopySelected,
   onPaste,
@@ -129,12 +138,6 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [toolsOverflowOpen, setToolsOverflowOpen] = useState(false);
-
-  useEffect(() => {
-    if (!printer.connected && statusMenuOpen) {
-      setStatusMenuOpen(false);
-    }
-  }, [printer.connected, statusMenuOpen]);
 
   const clearLongPress = () => {
     if (printLongPressTimerRef.current) {
@@ -181,27 +184,16 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           <div ref={statusContainerRef} className="relative min-w-0 max-w-full">
             <button
               type="button"
-              className={`fs-pill max-w-full ${statusMenuOpen && printer.connected ? 'bg-[#2c2f37]' : ''}`}
-              aria-haspopup={printer.connected ? 'menu' : undefined}
-              aria-expanded={printer.connected ? statusMenuOpen : undefined}
-              onClick={() => {
-                if (!printer.connected) {
-                  setStatusMenuOpen(false);
-                  if (onOpenMonitorSubTab) {
-                    onOpenMonitorSubTab('link');
-                  } else {
-                    onOpenPrinterModal();
-                  }
-                  return;
-                }
-                setStatusMenuOpen((v) => !v);
-              }}
+              className={`fs-pill max-w-full ${statusMenuOpen ? 'bg-[#2c2f37]' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={statusMenuOpen}
+              onClick={() => setStatusMenuOpen((v) => !v)}
               title={
-                printer.connected
+                debugMode
+                  ? 'Debug Mode ON — showing all menu items'
+                  : printer.connected
                   ? `Printer connected${hasBatteryPct ? ` · ${printer.batteryPct}% battery` : ''} — open device menu`
-                  : printer.lastError
-                  ? `Offline (${printer.lastError}) — open Network & Connection settings`
-                  : 'Printer offline — click to open Network & Connection settings'
+                  : 'Printer offline — Connect or open Settings'
               }
             >
               <span className="relative inline-flex items-center justify-center shrink-0">
@@ -247,19 +239,20 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                   className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"
                 />
               )}
-              {printer.connected ? (
-                <ChevronDown
-                  className={`w-[13px] h-[13px] text-[#98a0ae] shrink-0 transition-transform duration-150 ${
-                    statusMenuOpen ? 'rotate-180 text-white' : ''
-                  }`}
-                />
-              ) : (
-                <Wifi className="w-[12.5px] h-[12.5px] text-[#8e96a6] shrink-0" />
+              {debugMode && (
+                <span className="ml-0.5 px-1 py-0.5 rounded bg-amber-400 text-[#111214] text-[8.5px] font-mono font-bold leading-none shrink-0">
+                  DBG
+                </span>
               )}
+              <ChevronDown
+                className={`w-[13px] h-[13px] text-[#98a0ae] shrink-0 transition-transform duration-150 ${
+                  statusMenuOpen ? 'rotate-180 text-white' : ''
+                }`}
+              />
             </button>
 
             <AnchoredPopover
-              open={statusMenuOpen && printer.connected}
+              open={statusMenuOpen}
               onClose={() => setStatusMenuOpen(false)}
               containerRef={statusContainerRef}
               align="left"
@@ -268,6 +261,48 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
               ariaLabel="Printer status and device panels"
               className="w-[272px] max-w-[calc(100vw-16px)] p-1.5"
             >
+              {!printer.connected && !debugMode ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStatusMenuOpen(false);
+                      onOpenPrinterModal();
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] text-[#eceef2] transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Wifi className="w-4 h-4 shrink-0 text-[#e85d2a]" />
+                      <span className="text-[12.5px] font-medium truncate">Connect</span>
+                    </span>
+                    <span className="text-[11px] text-[#98a0ae] shrink-0">Network</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStatusMenuOpen(false);
+                      onToggleDevicePanel('settings');
+                    }}
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors ${
+                      topPanelOpen && topPanelTab === 'settings'
+                        ? 'bg-[#e85d2a]/15 text-white'
+                        : 'hover:bg-[#262932] text-[#eceef2]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Settings className="w-4 h-4 shrink-0 text-[#98a0ae]" />
+                      <span className="text-[12.5px] font-medium truncate">Settings</span>
+                    </span>
+                    <span className="text-[11px] text-[#98a0ae] shrink-0">
+                      {topPanelOpen && topPanelTab === 'settings' ? 'Open' : 'Edit'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
               <button
                 type="button"
                 role="menuitem"
@@ -351,6 +386,64 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                 <span className="text-[11px] text-[#98a0ae] shrink-0">Settings</span>
               </button>
 
+              {debugMode && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStatusMenuOpen(false);
+                      onOpenPrinterModal();
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] text-[#eceef2] transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Wifi className="w-4 h-4 shrink-0 text-amber-300" />
+                      <span className="text-[12px] font-medium truncate">Connection Modal</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono text-amber-300 shrink-0">DBG</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStatusMenuOpen(false);
+                      if (onOpenMonitorSubTab) {
+                        onOpenMonitorSubTab('queue');
+                      } else {
+                        onToggleDevicePanel('queue');
+                      }
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] text-[#eceef2] transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <ListOrdered className="w-4 h-4 shrink-0 text-amber-300" />
+                      <span className="text-[12px] font-medium truncate">Print Queue</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono text-amber-300 shrink-0">DBG</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStatusMenuOpen(false);
+                      if (onOpenMonitorSubTab) {
+                        onOpenMonitorSubTab('terminal');
+                      } else {
+                        onToggleDevicePanel('terminal');
+                      }
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#262932] text-[#eceef2] transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Terminal className="w-4 h-4 shrink-0 text-amber-300" />
+                      <span className="text-[12px] font-medium truncate">Terminal &amp; Packets</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono text-amber-300 shrink-0">DBG</span>
+                  </button>
+                </>
+              )}
+
               <div className="my-1 border-t border-[#292c34]" />
 
               <button
@@ -396,61 +489,127 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
                   {topPanelOpen && topPanelTab === 'settings' ? 'Open' : 'Edit'}
                 </span>
               </button>
+                </>
+              )}
             </AnchoredPopover>
           </div>
         </div>
 
         <div className="fs-group">
-          <button
-            type="button"
-            className="fs-icon-btn"
-            aria-label="Fermer"
-            title="Close the device panel"
-            onClick={onCloseTopOrToggleInspector}
-          >
-            <X className="w-[14px] h-[14px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (printLongPressTriggeredRef.current) {
-                printLongPressTriggeredRef.current = false;
-                return;
-              }
-              if (printInProgress) {
-                onAbortPrint();
-                return;
-              }
-              onPrintAction();
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              printLongPressTriggeredRef.current = false;
-              printLongPressTimerRef.current = window.setTimeout(() => {
-                printLongPressTimerRef.current = null;
-                printLongPressTriggeredRef.current = true;
-                onAbortPrint();
-              }, PRINT_LONG_PRESS_MS);
-            }}
-            onPointerUp={clearLongPress}
-            onPointerLeave={clearLongPress}
-            onPointerCancel={clearLongPress}
-            disabled={cancellingPrint}
-            title={
-              printInProgress
-                ? 'Print in progress — long-press to abort'
-                : 'Print — long-press to abort a running print'
-            }
-            aria-label="Print"
-            className="fs-print-btn disabled:opacity-60"
-          >
-            {printInProgress ? (
-              <Ban className="w-[14px] h-[14px]" />
-            ) : (
-              <Printer className="w-[14px] h-[14px]" />
-            )}
-            <span>{printInProgress ? 'Abort' : 'Print'}</span>
-          </button>
+          {(hasActiveJob || debugMode) && (
+            <div
+              role="group"
+              aria-label="Active print controls"
+              className="inline-flex flex-nowrap items-stretch rounded-lg overflow-hidden border border-[#2f3441] shadow-[0_1px_2px_rgba(0,0,0,0.4)] divide-x divide-[#0d0e11]/60"
+            >
+              <button
+                type="button"
+                onClick={onAddToQueue}
+                title="Add current canvas to print queue"
+                aria-label="Add to queue"
+                className="h-[36px] w-[36px] inline-flex items-center justify-center bg-[#2563eb] hover:bg-[#3b82f6] active:bg-[#1d4ed8] text-white transition-colors shrink-0 cursor-pointer"
+              >
+                <ListPlus className="w-[16px] h-[16px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onPauseResumeActiveJob}
+                aria-pressed={activeJobPaused}
+                title={
+                  activeJobPaused
+                    ? 'Paused — click to resume job'
+                    : 'Pause active print job'
+                }
+                aria-label={activeJobPaused ? 'Resume print' : 'Pause print'}
+                className={`h-[36px] w-[76px] sm:w-[86px] inline-flex items-center justify-center gap-1.5 text-[11.5px] sm:text-[12px] font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
+                  activeJobPaused
+                    ? 'fs-pause-blink'
+                    : 'bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#111214]'
+                }`}
+              >
+                {activeJobPaused ? (
+                  <Play className="w-[14px] h-[14px] shrink-0 fill-current" />
+                ) : (
+                  <Pause className="w-[14px] h-[14px] shrink-0 fill-current" />
+                )}
+                <span>{activeJobPaused ? 'Resume' : 'Pause'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onAbortPrint}
+                disabled={cancellingPrint}
+                title="Abort active print job"
+                aria-label="Abort print"
+                className="h-[36px] w-[76px] sm:w-[86px] inline-flex items-center justify-center gap-1.5 bg-[#dc2626] hover:bg-[#ef4444] active:bg-[#b91c1c] disabled:opacity-60 text-white text-[11.5px] sm:text-[12px] font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
+              >
+                <Ban className="w-[14px] h-[14px] shrink-0" />
+                <span>Abort</span>
+              </button>
+            </div>
+          )}
+
+          {(!hasActiveJob || debugMode) && (
+            <div
+              role="group"
+              aria-label="Panel and print controls"
+              className="inline-flex flex-nowrap items-stretch rounded-lg overflow-hidden border border-[#2f3441] shadow-[0_1px_2px_rgba(0,0,0,0.4)] divide-x divide-[#0d0e11]/60"
+            >
+              <button
+                type="button"
+                className="fs-icon-btn rounded-none!"
+                aria-label="Fermer"
+                title="Close the device panel"
+                onClick={onCloseTopOrToggleInspector}
+              >
+                <X className="w-[14px] h-[14px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (printLongPressTriggeredRef.current) {
+                    printLongPressTriggeredRef.current = false;
+                    return;
+                  }
+                  if (printInProgress && !debugMode) {
+                    onAbortPrint();
+                    return;
+                  }
+                  onPrintAction();
+                }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  printLongPressTriggeredRef.current = false;
+                  printLongPressTimerRef.current = window.setTimeout(() => {
+                    printLongPressTimerRef.current = null;
+                    printLongPressTriggeredRef.current = true;
+                    onAbortPrint();
+                  }, PRINT_LONG_PRESS_MS);
+                }}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                disabled={cancellingPrint}
+                title={
+                  printInProgress
+                    ? 'Print in progress — long-press to abort'
+                    : 'Print — long-press to abort a running print'
+                }
+                aria-label="Print"
+                className={`fs-print-btn rounded-none! disabled:opacity-60 ${
+                  printInProgress && !debugMode ? 'bg-[#dc2626]! hover:bg-[#ef4444]!' : ''
+                }`}
+              >
+                {printInProgress && !debugMode ? (
+                  <Ban className="w-[14px] h-[14px]" />
+                ) : (
+                  <Printer className="w-[14px] h-[14px]" />
+                )}
+                <span>{printInProgress && !debugMode ? 'Abort' : 'Print'}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

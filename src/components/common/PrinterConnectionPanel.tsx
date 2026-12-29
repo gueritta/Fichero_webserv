@@ -145,7 +145,7 @@ export const PrinterConnectionPanel: React.FC<PrinterConnectionPanelProps> = ({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onConnectWebBle?.(false)}
+                    onClick={() => onConnectWebBle?.(true)}
                     disabled={bleBusy}
                     className="px-2 py-1 rounded-md bg-[#262932] hover:bg-[#323642] text-[10.5px] text-[#eceef2] disabled:opacity-50"
                   >
@@ -164,33 +164,33 @@ export const PrinterConnectionPanel: React.FC<PrinterConnectionPanelProps> = ({
               <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={() => onConnectWebBle?.(false)}
+                  onClick={() => onConnectWebBle?.(true)}
                   disabled={bleBusy}
                   className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#e85d2a] hover:bg-[#f26c3b] disabled:opacity-60 text-[12px] font-semibold text-white flex items-center justify-center gap-2 transition-colors"
                 >
                   {bleBusy ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{bleDetail || 'Pairing & connecting…'}</span>
+                      <span>{bleDetail || 'Pairing & auto-connecting…'}</span>
                     </>
                   ) : (
                     <>
                       <BluetoothSearching className="w-4 h-4" />
-                      <span>Find &amp; Pair Printer</span>
+                      <span>Scan All Nearby Devices</span>
                     </>
                   )}
                 </button>
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
                   <span className="text-[#8e96a6]">
-                    No Android Settings pre-pairing needed — accept the prompt if asked.
+                    Lists paired &amp; unpaired Bluetooth devices — pick yours to pair and auto-connect.
                   </span>
                   <button
                     type="button"
                     disabled={bleBusy}
-                    onClick={() => onConnectWebBle?.(true)}
+                    onClick={() => onConnectWebBle?.(false)}
                     className="text-[#c5cbd6] hover:text-white underline underline-offset-2 whitespace-nowrap shrink-0 disabled:opacity-40"
                   >
-                    Show all devices
+                    Printers only
                   </button>
                 </div>
               </div>

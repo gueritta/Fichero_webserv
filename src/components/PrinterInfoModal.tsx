@@ -1,5 +1,5 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Settings, X } from 'lucide-react';
 import type { PrinterStatus } from '../types/studio';
 import type { BleConnectPhase, BleDeviceSummary } from '../utils/printerClient';
 import { PrinterConnectionPanel } from './common/PrinterConnectionPanel';
@@ -26,6 +26,7 @@ interface PrinterInfoModalProps {
   onForgetWebBle?: (deviceId?: string) => void;
   onUseWebBle?: () => void;
   onUseBridge?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
@@ -49,6 +50,7 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
   onForgetWebBle,
   onUseWebBle,
   onUseBridge,
+  onOpenSettings,
 }) => {
   if (!open) return null;
 
@@ -70,16 +72,33 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
               : 'Offline · local PNG / GS v 0 export ready'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close printer connection"
-          title="Close (Esc)"
-          className="min-h-[36px] px-2.5 rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#262932] border border-transparent hover:border-[#343844] flex items-center gap-1.5 text-[12px] font-medium transition-colors shrink-0"
-        >
-          <X className="w-4 h-4" />
-          <span className="hidden sm:inline">Close</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSettings();
+              }}
+              aria-label="Open software settings"
+              title="Software Settings (incl. Debug Mode)"
+              className="min-h-[36px] px-2.5 rounded-lg text-[#98a0ae] hover:text-white hover:bg-[#262932] border border-transparent hover:border-[#343844] flex items-center gap-1.5 text-[12px] font-medium transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close printer connection"
+            title="Close (Esc)"
+            className="min-h-[36px] px-2.5 rounded-lg text-[#c5cbd6] hover:text-white hover:bg-[#262932] border border-transparent hover:border-[#343844] flex items-center gap-1.5 text-[12px] font-medium transition-colors"
+          >
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Close</span>
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 min-h-0 overflow-y-auto">

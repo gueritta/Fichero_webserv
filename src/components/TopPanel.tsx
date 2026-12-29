@@ -84,10 +84,12 @@ interface TopPanelProps {
   defaultDither: DitherMode;
   sceneDither: DitherMode;
   previewQuality: PreviewQuality;
+  debugMode: boolean;
   serverAssets: ServerAssetRecord[];
   unreferencedAssetCount: number;
   onChangeDefaultDither: (mode: DitherMode) => void;
   onChangePreviewQuality: (quality: PreviewQuality) => void;
+  onChangeDebugMode: (enabled: boolean) => void;
   onUploadFont: (file: File) => Promise<FontRef | null>;
   onUploadImage: (file: File) => Promise<void>;
   onRunAssetGc: () => void;
@@ -153,10 +155,12 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   defaultDither,
   sceneDither,
   previewQuality,
+  debugMode,
   serverAssets,
   unreferencedAssetCount,
   onChangeDefaultDither,
   onChangePreviewQuality,
+  onChangeDebugMode,
   onUploadFont,
   onUploadImage,
   onRunAssetGc,
@@ -374,6 +378,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           rollFeedState={rollFeedState}
           onFeedRoll={onFeedRoll}
           onStopFeed={onStopFeed}
+          debugMode={debugMode}
         />
       )}
 
@@ -390,10 +395,12 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           defaultDither={defaultDither}
           sceneDither={sceneDither}
           previewQuality={previewQuality}
+          debugMode={debugMode}
           serverAssets={serverAssets}
           unreferencedAssetCount={unreferencedAssetCount}
           onChangeDefaultDither={onChangeDefaultDither}
           onChangePreviewQuality={onChangePreviewQuality}
+          onChangeDebugMode={onChangeDebugMode}
           onUploadFont={onUploadFont}
           onUploadImage={onUploadImage}
           onRunAssetGc={onRunAssetGc}

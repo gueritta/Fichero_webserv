@@ -427,22 +427,45 @@ input[type="range"].studio-slider::-moz-range-thumb {
   background: var(--fs-accent);
   color: #fff;
   border: none;
-  padding: 0 13px;
+  padding: 0 10px;
+  min-width: 76px;
   font-weight: 600;
-  font-size: 12px !important;
+  font-size: 11.5px !important;
   line-height: 1;
+}
+@media (min-width: 640px) {
+  .fs-print-btn {
+    min-width: 86px;
+    font-size: 12px !important;
+  }
 }
 .fs-print-btn:hover {
   background: var(--fs-accent-hover);
 }
 .fs-print-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   stroke: currentColor;
   fill: none;
   stroke-width: 2px;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+@keyframes fs-pause-blink {
+  0%, 100% {
+    background-color: #f59e0b;
+    color: #111214;
+    box-shadow: inset 0 0 0 1px rgba(254, 243, 199, 0.75);
+  }
+  50% {
+    background-color: #78350f;
+    color: #fef3c7;
+    box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.6);
+  }
+}
+.fs-pause-blink {
+  animation: fs-pause-blink 900ms ease-in-out infinite;
 }
 
 .fs-row-tools {
