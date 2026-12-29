@@ -1,3 +1,8 @@
+import {
+  LOW_BATTERY_THRESHOLD_DEFAULT,
+  LOW_BATTERY_THRESHOLD_MAX,
+  LOW_BATTERY_THRESHOLD_MIN,
+} from '../constants/machineConfig';
 import { DitherMode, LabelScene, PreviewQuality, PrinterStatus, PrintJob, SceneElement, Snippet } from '../types/studio';
 import { normalizeDitherMode } from '../engine/thermal/dithering';
 
@@ -261,11 +266,17 @@ export function createDefaultScene(): LabelScene {
 
 export function createDefaultPrinterStatus(): PrinterStatus {
   let bridgeUrl = '';
-  let lowBatteryThreshold = 20;
+  let lowBatteryThreshold = LOW_BATTERY_THRESHOLD_DEFAULT;
   try {
     bridgeUrl = localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
     const saved = Number(localStorage.getItem(STORAGE_KEYS.lowBattery));
-    if (Number.isFinite(saved) && saved >= 5 && saved <= 50) lowBatteryThreshold = saved;
+    if (
+      Number.isFinite(saved) &&
+      saved >= LOW_BATTERY_THRESHOLD_MIN &&
+      saved <= LOW_BATTERY_THRESHOLD_MAX
+    ) {
+      lowBatteryThreshold = saved;
+    }
   } catch {
     // ignore storage errors
   }

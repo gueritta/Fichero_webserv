@@ -1032,6 +1032,86 @@ export function wrapWithEnvelope(payload: number[]): number[] {
   ];
 }
 
+export type ByteRole = 'opcode' | 'param' | 'envelope';
+
+export interface AnnotatedByte {
+  index: number;
+  value: number;
+  role: ByteRole;
+  label: string;
+  paramId?: string;
+}
+
+export function describeAssembledBytes(
+  cmd: ProtocolCommand,
+  values: Record<string, number | string>,
+  patchedBytes: readonly number[] | null
+): AnnotatedByte[] {
+  const result: AnnotatedByte[] = [];
+  const paramMap = new Map(cmd.params.map((p) => [p.id, p]));
+  const rawBytes = patchedBytes ?? assembleCommandBytes(cmd, values);
+  let cursor = 0;
+
+  for (const seg of cmd.segments) {
+    if (seg.kind === 'fixed') {
+      for (let i = 0; i < seg.bytes.length; i++) {
+        if (cursor >= rawBytes.length) break;
+        const val = rawBytes[cursor];
+        result.push({
+          index: cursor,
+          value: val & 0xff,
+          role: 'opcode',
+          label: cursor === 0 ? 'CMD' : 'OP',
+        });
+        cursor++;
+      }
+      continue;
+    }
+
+    const spec = paramMap.get(seg.paramId);
+    if (!spec) continue;
+    const raw = values[spec.id] ?? spec.defaultValue;
+    let byteCount = 1;
+    if (spec.type === 'u16le' || spec.type === 'u16be') {
+      byteCount = 2;
+    } else if (spec.type === 'repeat') {
+      byteCount = Math.max(spec.min ?? 1, Math.min(spec.max ?? 64, Math.round(Number(raw) || 12)));
+    } else if (spec.type === 'ascii') {
+      byteCount = String(raw ?? '').length;
+    }
+
+    for (let i = 0; i < byteCount; i++) {
+      if (cursor >= rawBytes.length) break;
+      let label = spec.id.slice(0, 6);
+      if (spec.type === 'u16le') label = i === 0 ? `${spec.id.slice(0, 3)}.L` : `${spec.id.slice(0, 3)}.H`;
+      else if (spec.type === 'u16be') label = i === 0 ? `${spec.id.slice(0, 3)}.H` : `${spec.id.slice(0, 3)}.L`;
+      else if (spec.type === 'repeat') label = '00';
+      else if (spec.type === 'ascii') label = 'ASC';
+
+      result.push({
+        index: cursor,
+        value: rawBytes[cursor] & 0xff,
+        role: 'param',
+        label,
+        paramId: spec.id,
+      });
+      cursor++;
+    }
+  }
+
+  while (cursor < rawBytes.length) {
+    result.push({
+      index: cursor,
+      value: rawBytes[cursor] & 0xff,
+      role: 'opcode',
+      label: 'EXT',
+    });
+    cursor++;
+  }
+
+  return result;
+}
+
 export function formatHex(bytes: readonly number[] | Uint8Array): string {
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i++) {
@@ -1158,6 +1238,7 @@ export interface ClosestMatchSuggestion {
   family: ProtocolFamily;
   status: CommandSupportStatus;
   patternHex: string;
+  exampleBytes?: number[];
   score: number;
   reason: string;
 }
@@ -1622,6 +1703,7 @@ export function findClosestMatches(
         family: cmd.family,
         status: cmd.status,
         patternHex: cmd.patternHex,
+        exampleBytes: sig,
         score,
         reason,
       });
@@ -1637,6 +1719,7 @@ export function findClosestMatches(
           family: pat.family,
           status: pat.family === 'fichero' ? 'verified' : 'alt-device',
           patternHex: pat.patternHex,
+          exampleBytes: pat.bytes,
           score,
           reason: `${pat.reason} · ${reason}`,
         });

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_DEVICE_LABEL } from '../constants/machineConfig';
 import type {
   DitherMode,
   FontRef,
@@ -14,9 +15,6 @@ import type { BleConnectPhase, BleDeviceSummary } from '../utils/printerClient';
 import type { RollFeedState } from '../hooks/usePrinterAndQueue';
 import type { PacketTelemetry, StudioLogEntry } from '../utils/studioLog';
 import {
-  TOP_PANEL_MAX_HEIGHT_RATIO,
-  TOP_PANEL_MIN_HEIGHT_PX,
-  TOP_PANEL_MIN_MAX_HEIGHT_PX,
   formatLogTime,
   type LogFilter,
   type TerminalSubTab,
@@ -96,14 +94,11 @@ interface TopPanelProps {
   onToast: (msg: string) => void;
 }
 
-
 export const TopPanel: React.FC<TopPanelProps> = ({
   open,
   activeTab,
   requestedMonitorSubTab = null,
   requestedMonitorSubTabSeq = 0,
-  height,
-  expandedMobile,
   logs,
   telemetry,
   cliHistory,
@@ -112,8 +107,6 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   jobs,
   terminalAlert,
   onTabChange,
-  onResize,
-  onToggleExpandMobile,
   onClose,
   onClearLogs,
   onRunCommand,
@@ -168,16 +161,13 @@ export const TopPanel: React.FC<TopPanelProps> = ({
 }) => {
   const [termTab, setTermTab] = useState<TerminalSubTab>('console');
   const [filter, setFilter] = useState<LogFilter>('all');
-  const [autoScroll, setAutoScroll] = useState(true);
   const [cmdInput, setCmdInput] = useState('');
   const [histIdx, setHistIdx] = useState(-1);
   const [draftBeforeHist, setDraftBeforeHist] = useState('');
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
-  const [termMoreOpen, setTermMoreOpen] = useState(false);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const dragStartRef = useRef<{ y: number; h: number } | null>(null);
 
   const filteredLogs = useMemo(() => {
     if (filter === 'all') return logs;
@@ -190,10 +180,10 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   const orderedHistory = useMemo(() => [...historyNodes].reverse(), [historyNodes]);
 
   useEffect(() => {
-    if (!open || activeTab !== 'terminal' || !autoScroll || termTab === 'hex' || termTab === 'wire') return;
+    if (!open || activeTab !== 'terminal' || termTab === 'hex' || termTab === 'wire') return;
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [filteredLogs.length, open, activeTab, autoScroll, termTab]);
+  }, [filteredLogs.length, open, activeTab, termTab]);
 
   useEffect(() => {
     if (open && activeTab === 'terminal' && termTab === 'cli') {
@@ -203,32 +193,6 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   }, [open, activeTab, termTab]);
 
   if (!open) return null;
-
-  const handlePointerDownResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-    dragStartRef.current = { y: e.clientY, h: height };
-  };
-
-  const handlePointerMoveResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    const delta = e.clientY - dragStartRef.current.y;
-    const maxH = Math.max(
-      TOP_PANEL_MIN_MAX_HEIGHT_PX,
-      Math.floor(window.innerHeight * TOP_PANEL_MAX_HEIGHT_RATIO)
-    );
-    onResize(Math.max(TOP_PANEL_MIN_HEIGHT_PX, Math.min(maxH, dragStartRef.current.h + delta)));
-  };
-
-  const handlePointerUpResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    try {
-      (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    dragStartRef.current = null;
-  };
 
   const handleCopyLog = async () => {
     const text = filteredLogs
@@ -282,7 +246,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
     }
   };
 
-  const deviceLabel = (bleDeviceName || printer.model || 'Fichero Device').trim();
+  const deviceLabel = (bleDeviceName || printer.model || DEFAULT_DEVICE_LABEL).trim();
   const isMonitorGroup =
     activeTab === 'monitor' || activeTab === 'queue' || activeTab === 'terminal';
   const monitorInitialSubTab: MonitorSubTab =
@@ -298,10 +262,6 @@ export const TopPanel: React.FC<TopPanelProps> = ({
     >
       <TopPanelHeader
         activeTab={activeTab}
-        termTab={termTab}
-        filter={filter}
-        autoScroll={autoScroll}
-        expandedMobile={expandedMobile}
         historyCount={historyNodes.length}
         jobCount={jobs.length}
         warnCount={warnCount}
@@ -311,22 +271,12 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         hasActiveJob={hasActiveJob}
         activeJobPaused={activeJobPaused}
         tabMenuOpen={tabMenuOpen}
-        termMoreOpen={termMoreOpen}
         onTabChange={onTabChange}
-        onTermTabChange={setTermTab}
-        onFilterChange={setFilter}
-        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
-        onCopyLog={handleCopyLog}
-        onClearLogs={onClearLogs}
-        onToggleExpandMobile={onToggleExpandMobile}
         onClose={onClose}
         onToggleTabMenu={() => setTabMenuOpen((v) => !v)}
         onCloseTabMenu={() => setTabMenuOpen(false)}
-        onToggleTermMore={() => setTermMoreOpen((v) => !v)}
-        onCloseTermMore={() => setTermMoreOpen(false)}
       />
 
-      {/* PANEL CONTENT */}
       {isMonitorGroup && (
         <TopPanelMonitorTab
           initialSubTab={monitorInitialSubTab}
@@ -349,6 +299,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           telemetry={telemetry}
           filteredLogs={filteredLogs}
           cmdInput={cmdInput}
+          cliHistory={cliHistory}
           listRef={listRef}
           inputRef={inputRef}
           onTermTabChange={setTermTab}
@@ -358,6 +309,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           onCmdInputChange={setCmdInput}
           onCmdKeyDown={handleKeyDown}
           onSubmitCommand={submitCommand}
+          onRunCommand={onRunCommand}
           onPauseResumeJob={onPauseResumeJob}
           onAbortJob={onAbortJob}
           onAbortAndEditJob={onAbortAndEditJob}

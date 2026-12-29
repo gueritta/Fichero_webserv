@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pencil, Repeat, Trash2 } from 'lucide-react';
+import { JOB_STATUS_BADGE } from '../../constants/machineConfig';
 import type { PrintJob } from '../../types/studio';
 
 export interface TopPanelQueueTabProps {
@@ -9,16 +10,6 @@ export interface TopPanelQueueTabProps {
   onDeleteJob: (id: string) => void;
   onClearJobs: () => void;
 }
-
-const STATUS_BADGE: Record<PrintJob['status'], string> = {
-  queued: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  printing: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  paused: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  sent: 'bg-[#262932] text-[#cfd4de] border-[#343844]',
-  exported: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
-  aborted: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
-  failed: 'bg-red-500/15 text-red-300 border-red-500/30',
-};
 
 export const TopPanelQueueTab: React.FC<TopPanelQueueTabProps> = ({
   jobs,
@@ -74,7 +65,8 @@ export const TopPanelQueueTab: React.FC<TopPanelQueueTabProps> = ({
                       </span>
                     </div>
                     <div className="text-[10px] font-mono tabular-nums text-[#8e96a6] truncate">
-                      {job.copies} {job.copies === 1 ? 'copy' : 'copies'} · {job.widthDots}×{job.heightDots}
+                      {job.copies} {job.copies === 1 ? 'copy' : 'copies'} · {job.widthDots}×
+                      {job.heightDots}
                       {job.dpi ? ` · ${job.dpi} DPI` : ''} · D{job.density} S{job.speed}
                     </div>
                   </div>
@@ -84,7 +76,7 @@ export const TopPanelQueueTab: React.FC<TopPanelQueueTabProps> = ({
                     {job.note || job.status}
                   </span>
                   <span
-                    className={`shrink-0 font-mono uppercase text-[9px] px-1.5 py-0.5 rounded border ${STATUS_BADGE[job.status]}`}
+                    className={`shrink-0 font-mono uppercase text-[9px] px-1.5 py-0.5 rounded border ${JOB_STATUS_BADGE[job.status]}`}
                   >
                     {job.status}
                   </span>

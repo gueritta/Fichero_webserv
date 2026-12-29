@@ -1,34 +1,22 @@
 import React, { useRef } from 'react';
 import {
   Activity,
-  ArrowDownToLine,
   ChevronDown,
-  Copy,
   History,
-  ListOrdered,
-  Maximize2,
-  Minimize2,
-  MoreHorizontal,
   Settings,
-  Terminal,
-  Trash2,
   X,
 } from 'lucide-react';
+import { DEFAULT_DEVICE_LABEL } from '../../constants/machineConfig';
 import type { TopPanelTab } from '../../types/studio';
 import { AnchoredPopover } from '../shell/AnchoredPopover';
-import {
-  LOG_FILTERS,
-  TERMINAL_SUB_TABS,
-  type LogFilter,
-  type TerminalSubTab,
-} from './topPanelConfig';
+import type { LogFilter, TerminalSubTab } from './topPanelConfig';
 
 export interface TopPanelHeaderProps {
   activeTab: TopPanelTab;
-  termTab: TerminalSubTab;
-  filter: LogFilter;
-  autoScroll: boolean;
-  expandedMobile: boolean;
+  termTab?: TerminalSubTab;
+  filter?: LogFilter;
+  autoScroll?: boolean;
+  expandedMobile?: boolean;
   historyCount: number;
   jobCount: number;
   warnCount: number;
@@ -38,52 +26,38 @@ export interface TopPanelHeaderProps {
   hasActiveJob?: boolean;
   activeJobPaused?: boolean;
   tabMenuOpen: boolean;
-  termMoreOpen: boolean;
+  termMoreOpen?: boolean;
   onTabChange: (tab: TopPanelTab) => void;
-  onTermTabChange: (st: TerminalSubTab) => void;
-  onFilterChange: (f: LogFilter) => void;
-  onToggleAutoScroll: () => void;
-  onCopyLog: () => void;
-  onClearLogs: () => void;
-  onToggleExpandMobile: () => void;
+  onTermTabChange?: (st: TerminalSubTab) => void;
+  onFilterChange?: (f: LogFilter) => void;
+  onToggleAutoScroll?: () => void;
+  onCopyLog?: () => void;
+  onClearLogs?: () => void;
+  onToggleExpandMobile?: () => void;
   onClose: () => void;
   onToggleTabMenu: () => void;
   onCloseTabMenu: () => void;
-  onToggleTermMore: () => void;
-  onCloseTermMore: () => void;
+  onToggleTermMore?: () => void;
+  onCloseTermMore?: () => void;
 }
 
 export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
   activeTab,
-  termTab,
-  filter,
-  autoScroll,
-  expandedMobile,
   historyCount,
   jobCount,
   warnCount,
   errorCount,
   terminalAlert,
-  deviceLabel = 'Fichero Device',
+  deviceLabel = DEFAULT_DEVICE_LABEL,
   hasActiveJob = false,
   activeJobPaused = false,
   tabMenuOpen,
-  termMoreOpen,
   onTabChange,
-  onTermTabChange,
-  onFilterChange,
-  onToggleAutoScroll,
-  onCopyLog,
-  onClearLogs,
-  onToggleExpandMobile,
   onClose,
   onToggleTabMenu,
   onCloseTabMenu,
-  onToggleTermMore,
-  onCloseTermMore,
 }) => {
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
-  const termMoreRef = useRef<HTMLDivElement | null>(null);
 
   const isMonitorGroup =
     activeTab === 'monitor' || activeTab === 'queue' || activeTab === 'terminal';
@@ -127,7 +101,11 @@ export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
           {!isMonitorGroup && terminalAlert && (
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
           )}
-          <ChevronDown className={`w-3.5 h-3.5 text-[#98a0ae] shrink-0 transition-transform duration-150 ${tabMenuOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-[#98a0ae] shrink-0 transition-transform duration-150 ${
+              tabMenuOpen ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
         <AnchoredPopover
@@ -164,7 +142,9 @@ export const TopPanelHeader: React.FC<TopPanelHeaderProps> = ({
                 {activeJobPaused ? 'Paused' : 'Live'}
               </span>
             ) : jobCount > 0 ? (
-              <span className="font-mono tabular-nums text-[11px] text-[#e85d2a] shrink-0">{jobCount}</span>
+              <span className="font-mono tabular-nums text-[11px] text-[#e85d2a] shrink-0">
+                {jobCount}
+              </span>
             ) : null}
           </button>
           <button

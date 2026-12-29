@@ -3,13 +3,12 @@ import {
   ArrowDownToLine,
   ChevronDown,
   Copy,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
+import { DRAWER_TERMINAL_TABS } from '../constants/machineConfig';
 import type { PacketTelemetry, StudioLogEntry } from '../utils/studioLog';
 import { AnchoredPopover } from './shell/AnchoredPopover';
 import {
@@ -21,13 +20,6 @@ import {
 import { TopPanelTerminalTab } from './top-panel/TopPanelTerminalTab';
 
 export type TerminalTab = TerminalSubTab;
-
-const DRAWER_TABS: readonly { id: TerminalTab; label: string }[] = [
-  { id: 'console', label: 'Console' },
-  { id: 'wire', label: 'BT Wire' },
-  { id: 'cli', label: 'Command' },
-  { id: 'hex', label: 'Output / Hex' },
-];
 
 interface TerminalDrawerProps {
   open: boolean;
@@ -44,17 +36,12 @@ interface TerminalDrawerProps {
   onToast: (msg: string) => void;
 }
 
-
 export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   open,
-  height,
-  expandedMobile,
   logs,
   telemetry,
   cliHistory,
   onClose,
-  onResize,
-  onToggleExpandMobile,
   onClearLogs,
   onRunCommand,
   onToast,
@@ -70,7 +57,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const dragStartRef = useRef<{ y: number; h: number } | null>(null);
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -86,9 +72,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   useEffect(() => {
     if (!open || !autoScroll || tab === 'hex' || tab === 'wire') return;
     const el = listRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (el) el.scrollTop = el.scrollHeight;
   }, [filteredLogs.length, open, autoScroll, tab]);
 
   useEffect(() => {
@@ -100,35 +84,13 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
 
   if (!open) return null;
 
-  const handlePointerDownResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-    dragStartRef.current = { y: e.clientY, h: height };
-  };
-
-  const handlePointerMoveResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    const delta = dragStartRef.current.y - e.clientY;
-    const maxH = Math.max(220, Math.floor(window.innerHeight * 0.65));
-    const nextH = Math.max(120, Math.min(maxH, dragStartRef.current.h + delta));
-    onResize(nextH);
-  };
-
-  const handlePointerUpResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    try {
-      (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    dragStartRef.current = null;
-  };
-
   const handleCopyLog = async () => {
     const text = filteredLogs
       .map((l) => {
         const t = formatLogTime(l.ts);
-        return `[${t}] [${l.level.toUpperCase()}] [${l.source}] ${l.message}${l.detail ? ` — ${l.detail}` : ''}`;
+        return `[${t}] [${l.level.toUpperCase()}] [${l.source}] ${l.message}${
+          l.detail ? ` — ${l.detail}` : ''
+        }`;
       })
       .join('\n');
     try {
@@ -176,6 +138,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     }
   };
 
+  const activeTabLabel =
+    DRAWER_TERMINAL_TABS.find((t) => t.id === tab)?.label ?? 'Console';
+
   return (
     <section
       role="dialog"
@@ -183,30 +148,35 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
       aria-label="Studio Terminal"
       className="fixed inset-0 z-50 w-screen h-[100dvh] flex flex-col bg-[#0e0f12] text-[#d5d9e2] select-text overflow-hidden pb-safe"
     >
-
-      {/* Header bar (zero horizontal scroll) */}
+      {/* Header bar */}
       <div className="h-10 shrink-0 px-2.5 sm:px-3 border-b border-[#23262e] bg-[#141519] flex items-center justify-between gap-2 relative z-20">
-        {/* Narrow tab dropdown (< 640px) */}
-        <div ref={tabMenuRef} className="relative sm:hidden min-w-0">
+        {/* Unified Terminal tool dropdown */}
+        <div ref={tabMenuRef} className="relative min-w-0">
           <button
             type="button"
             aria-haspopup="menu"
             aria-expanded={tabMenuOpen}
             onClick={() => setTabMenuOpen((v) => !v)}
-            className="min-h-[32px] px-2.5 rounded-md bg-[#262932] text-white text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[32px] px-2.5 rounded-md bg-[#262932] hover:bg-[#2f333f] text-white text-[11.5px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Terminal className="w-3.5 h-3.5 text-[#e85d2a] shrink-0" />
-            <span>{tab === 'console' ? 'Console' : tab === 'wire' ? 'BT Wire' : tab === 'cli' ? 'Command' : 'Output / Hex'}</span>
+            <span>Terminal · {activeTabLabel}</span>
             {tab === 'console' && (errorCount > 0 || warnCount > 0) && (
               <span
                 className={`font-mono text-[9px] px-1 rounded ${
-                  errorCount > 0 ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'
+                  errorCount > 0
+                    ? 'bg-red-500/20 text-red-300'
+                    : 'bg-amber-500/20 text-amber-300'
                 }`}
               >
                 {errorCount > 0 ? `${errorCount}E` : `${warnCount}W`}
               </span>
             )}
-            <ChevronDown className={`w-3.5 h-3.5 text-[#98a0ae] transition-transform duration-150 ${tabMenuOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[#98a0ae] transition-transform duration-150 ${
+                tabMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
           </button>
 
           <AnchoredPopover
@@ -214,12 +184,13 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             onClose={() => setTabMenuOpen(false)}
             containerRef={tabMenuRef}
             align="left"
-            side="top"
+            side="bottom"
             role="menu"
-            ariaLabel="Switch terminal tab"
-            className="w-[196px] p-1.5"
+            ariaLabel="Switch terminal tool"
+            className="w-[264px] max-w-[calc(100vw-16px)] p-1.5"
           >
-            {DRAWER_TABS.map((t) => (
+            <div className="px-2.5 py-1 text-[10.5px] text-[#7f8796]">Terminal tools</div>
+            {DRAWER_TERMINAL_TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -228,15 +199,24 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                   setTabMenuOpen(false);
                   setTab(t.id);
                 }}
-                className={`w-full min-h-[40px] px-3 rounded-lg flex items-center justify-between text-[12px] font-medium ${
-                  tab === t.id ? 'bg-[#e85d2a]/15 text-white' : 'text-[#d5d9e2] hover:bg-[#262932]'
+                className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
+                  tab === t.id
+                    ? 'bg-[#e85d2a]/15 text-white'
+                    : 'text-[#d5d9e2] hover:bg-[#262932]'
                 }`}
               >
-                <span>{t.label}</span>
+                <span className="min-w-0">
+                  <span className="block text-[12px] font-medium leading-tight">{t.label}</span>
+                  <span className="block text-[10.5px] text-[#8e96a6] leading-snug mt-0.5">
+                    {t.description}
+                  </span>
+                </span>
                 {t.id === 'console' && (errorCount > 0 || warnCount > 0) && (
                   <span
-                    className={`font-mono text-[9.5px] px-1.5 py-0.5 rounded ${
-                      errorCount > 0 ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'
+                    className={`font-mono text-[9.5px] px-1.5 py-0.5 rounded shrink-0 ${
+                      errorCount > 0
+                        ? 'bg-red-500/20 text-red-300'
+                        : 'bg-amber-500/20 text-amber-300'
                     }`}
                   >
                     {errorCount > 0 ? `${errorCount}E` : `${warnCount}W`}
@@ -245,34 +225,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
               </button>
             ))}
           </AnchoredPopover>
-        </div>
-
-        {/* Desktop inline tabs (>= 640px) */}
-        <div className="hidden sm:flex items-center gap-1 min-w-0">
-          <Terminal className="w-3.5 h-3.5 text-[#e85d2a] mr-1 shrink-0" />
-          {DRAWER_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
-                tab === t.id
-                  ? 'bg-[#262932] text-white'
-                  : 'text-[#8e96a6] hover:text-[#eceef2]'
-              }`}
-            >
-              {t.label}
-              {t.id === 'console' && (errorCount > 0 || warnCount > 0) && (
-                <span
-                  className={`ml-1.5 font-mono text-[9px] px-1 rounded ${
-                    errorCount > 0 ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'
-                  }`}
-                >
-                  {errorCount > 0 ? `${errorCount}E` : `${warnCount}W`}
-                </span>
-              )}
-            </button>
-          ))}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -285,7 +237,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                   type="button"
                   onClick={() => setFilter(f)}
                   className={`px-1.5 py-0.5 rounded capitalize transition-colors ${
-                    filter === f ? 'bg-[#262932] text-white' : 'text-[#7f8796] hover:text-[#eceef2]'
+                    filter === f
+                      ? 'bg-[#262932] text-white'
+                      : 'text-[#7f8796] hover:text-[#eceef2]'
                   }`}
                 >
                   {f}
@@ -301,7 +255,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                 onClick={() => setAutoScroll((v) => !v)}
                 title={autoScroll ? 'Auto-scroll ON' : 'Auto-scroll OFF'}
                 className={`p-1 rounded transition-colors ${
-                  autoScroll ? 'text-[#e85d2a] bg-[#e85d2a]/10' : 'text-[#7f8796] hover:text-white'
+                  autoScroll
+                    ? 'text-[#e85d2a] bg-[#e85d2a]/10'
+                    : 'text-[#7f8796] hover:text-white'
                 }`}
               >
                 <ArrowDownToLine className="w-3.5 h-3.5" />
@@ -361,7 +317,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                             setActionsMenuOpen(false);
                           }}
                           className={`min-h-[36px] rounded text-[11px] font-medium capitalize ${
-                            filter === f ? 'bg-[#e85d2a]/20 text-white' : 'bg-[#22252d] text-[#a2a8b4]'
+                            filter === f
+                              ? 'bg-[#e85d2a]/20 text-white'
+                              : 'bg-[#22252d] text-[#a2a8b4]'
                           }`}
                         >
                           {f}
@@ -381,7 +339,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                   className="w-full min-h-[40px] px-3 rounded-lg flex items-center justify-between text-[12px] hover:bg-[#262932]"
                 >
                   <span>Auto-scroll</span>
-                  <span className={autoScroll ? 'text-[#e85d2a]' : 'text-[#7f8796]'}>{autoScroll ? 'On' : 'Off'}</span>
+                  <span className={autoScroll ? 'text-[#e85d2a]' : 'text-[#7f8796]'}>
+                    {autoScroll ? 'On' : 'Off'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -430,11 +390,13 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         telemetry={telemetry}
         filteredLogs={filteredLogs}
         cmdInput={cmdInput}
+        cliHistory={cliHistory}
         listRef={listRef}
         inputRef={inputRef}
         onCmdInputChange={setCmdInput}
         onCmdKeyDown={handleKeyDown}
         onSubmitCommand={submitCommand}
+        onRunCommand={onRunCommand}
         onToast={onToast}
       />
     </section>

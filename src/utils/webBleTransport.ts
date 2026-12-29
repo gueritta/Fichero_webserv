@@ -12,6 +12,7 @@
  * builds it, like bridge.py does.
  */
 
+import { KNOWN_PRINTER_PREFIXES } from '../constants/machineConfig';
 import { DOTS_PER_MM } from '../types/studio';
 
 export const WEB_BLE_ERROR = {
@@ -70,8 +71,6 @@ export interface WirePacket {
 }
 
 const MAX_WIRE_LOG = 300;
-
-const KNOWN_PRINTER_PREFIXES = ['FICHERO', 'Fichero', 'AiYin', 'Luck', 'LX', '6181', 'M02', 'A4'];
 
 // Minimal structural types for the Web Bluetooth API (not in default TS DOM lib).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
