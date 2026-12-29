@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   Ban,
   BatteryCharging,
   Bluetooth,
@@ -16,11 +18,14 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  ScrollText,
+  Square,
   Terminal,
   Trash2,
   Wifi,
 } from 'lucide-react';
 import type { PrinterStatus, PrintJob, RollTrackerState } from '../../types/studio';
+import type { RollFeedState } from '../../hooks/usePrinterAndQueue';
 import type { BleConnectPhase, BleDeviceSummary } from '../../utils/printerClient';
 import type { PacketTelemetry, StudioLogEntry } from '../../utils/studioLog';
 import { formatLengthMm, getRemainingLengthMm } from '../../utils/rollTracker';
@@ -85,6 +90,42 @@ export interface TopPanelMonitorTabProps {
   onForgetWebBle: (deviceId?: string) => void;
   onUseWebBle: () => void;
   onUseBridge: () => void;
+  rollFeedState: RollFeedState | null;
+  onFeedRoll: (direction: 'forward' | 'reverse', mm: number) => void;
+  onStopFeed: () => void;
+}
+
+const ROLL_FEED_STORAGE_KEY = 'fichero_studio_roll_feed_mm_v1';
+
+const ROLL_FEED_OPTIONS = [
+  { label: '5mm', mm: 5 },
+  { label: '2cm', mm: 20 },
+  { label: '5cm', mm: 50 },
+  { label: '10cm', mm: 100 },
+  { label: '20cm', mm: 200 },
+  { label: '50cm', mm: 500 },
+  { label: '100cm', mm: 1000 },
+  { label: '200cm', mm: 2000 },
+  { label: '500cm', mm: 5000 },
+  { label: '750cm', mm: 7500 },
+] as const;
+
+function loadPreferredFeedMm(): number {
+  try {
+    const raw = Number(localStorage.getItem(ROLL_FEED_STORAGE_KEY));
+    if (ROLL_FEED_OPTIONS.some((o) => o.mm === raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 50; // default 5cm
+}
+
+function formatFeedMm(mm: number): string {
+  if (mm >= 10) {
+    const cm = mm / 10;
+    return Number.isInteger(cm) ? `${cm}cm` : `${cm.toFixed(1)}cm`;
+  }
+  return `${Math.round(mm)}mm`;
 }
 
 function formatElapsed(sec: number): string {
@@ -161,12 +202,37 @@ export const TopPanelMonitorTab: React.FC<TopPanelMonitorTabProps> = ({
   onForgetWebBle,
   onUseWebBle,
   onUseBridge,
+  rollFeedState,
+  onFeedRoll,
+  onStopFeed,
 }) => {
   const [subTab, setSubTab] = useState<MonitorSubTab>(initialSubTab);
+  const [feedMm, setFeedMm] = useState<number>(() => loadPreferredFeedMm());
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab, initialSubTabSeq]);
+
+  const handleChangeFeedMm = (mm: number) => {
+    setFeedMm(mm);
+    try {
+      localStorage.setItem(ROLL_FEED_STORAGE_KEY, String(mm));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const selectedFeedLabel = useMemo(
+    () => ROLL_FEED_OPTIONS.find((o) => o.mm === feedMm)?.label ?? formatFeedMm(feedMm),
+    [feedMm]
+  );
+
+  const isFeeding = Boolean(rollFeedState?.active);
+  const feedPct =
+    rollFeedState && rollFeedState.targetMm > 0
+      ? Math.max(2, Math.min(100, Math.round((rollFeedState.movedMm / rollFeedState.targetMm) * 100)))
+      : 0;
+  const canMoveRoll = printer.connected && !isFeeding && !activeJob;
 
   const upcomingQueue = useMemo(
     () => jobs.filter((j) => j.status === 'queued'),
@@ -248,6 +314,126 @@ export const TopPanelMonitorTab: React.FC<TopPanelMonitorTabProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#0d0e11]">
+      {/* Very top: Intuitive Paper Roll Control bar (Reverse | Quantity | Unroll) */}
+      <div className="relative shrink-0 px-3 sm:px-5 py-2 border-b border-[#242731] bg-[#111318]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#1c1f28] border border-[#2b2f3b] flex items-center justify-center shrink-0">
+              <ScrollText className="w-3.5 h-3.5 text-[#e85d2a]" />
+            </div>
+            <div className="leading-tight min-w-0">
+              <div className="text-[11.5px] font-semibold text-[#eceef2] whitespace-nowrap">
+                Roll Feed
+              </div>
+              <div className="hidden sm:block text-[10px] font-mono tabular-nums text-[#7f8796] truncate">
+                {formatLengthMm(remainingMm)} left
+              </div>
+            </div>
+          </div>
+
+          {isFeeding && rollFeedState ? (
+            <div className="flex items-center gap-2.5 flex-1 sm:flex-initial justify-end min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 text-[#e85d2a] animate-spin shrink-0" />
+                <span className="text-[11.5px] font-medium text-[#eceef2] truncate font-mono tabular-nums">
+                  {rollFeedState.direction === 'forward' ? 'Unrolling' : 'Reversing'}{' '}
+                  {formatFeedMm(rollFeedState.movedMm)} / {formatFeedMm(rollFeedState.targetMm)}
+                </span>
+                <span className="text-[10.5px] font-mono tabular-nums text-[#8e96a6] shrink-0">
+                  {feedPct}%
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onStopFeed}
+                className="min-h-[36px] px-3 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/45 text-red-200 text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial justify-end">
+              <button
+                type="button"
+                onClick={() => onFeedRoll('reverse', feedMm)}
+                disabled={!canMoveRoll}
+                title={
+                  !printer.connected
+                    ? 'Connect printer to reverse roll'
+                    : activeJob
+                    ? 'Finish or abort active job before moving roll'
+                    : `Reverse roll ${selectedFeedLabel} (ESC K)`
+                }
+                className="min-h-[36px] px-2.5 sm:px-3.5 rounded-lg bg-[#1d2028] hover:bg-[#282c36] active:bg-[#313644] disabled:opacity-45 disabled:hover:bg-[#1d2028] border border-[#2f3441] text-[#e6e9f0] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <ArrowUp className="w-3.5 h-3.5 text-[#9aa3b2]" />
+                <span>Reverse</span>
+              </button>
+
+              <label className="sr-only" htmlFor="live-roll-feed-qty">
+                Roll feed distance
+              </label>
+              <select
+                id="live-roll-feed-qty"
+                value={feedMm}
+                onChange={(e) => handleChangeFeedMm(Number(e.target.value))}
+                aria-label="Roll feed distance"
+                className="min-h-[36px] pl-2.5 pr-7 rounded-lg bg-[#0d0e11] hover:border-[#414758] focus:border-[#e85d2a] focus:outline-none border border-[#2f3441] text-[12px] font-mono tabular-nums font-semibold text-[#eceef2] cursor-pointer transition-colors"
+              >
+                {ROLL_FEED_OPTIONS.map((opt) => (
+                  <option key={opt.mm} value={opt.mm} className="bg-[#141519] text-[#eceef2]">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => onFeedRoll('forward', feedMm)}
+                disabled={!canMoveRoll}
+                title={
+                  !printer.connected
+                    ? 'Connect printer to unroll paper'
+                    : activeJob
+                    ? 'Finish or abort active job before moving roll'
+                    : `Unroll paper ${selectedFeedLabel} (ESC J)`
+                }
+                className="min-h-[36px] px-2.5 sm:px-3.5 rounded-lg bg-[#e85d2a] hover:bg-[#f26c3b] active:bg-[#d9501e] disabled:opacity-45 disabled:hover:bg-[#e85d2a] text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+                <span>Unroll</span>
+              </button>
+            </div>
+          )}
+
+          {!isFeeding && !printer.connected && (
+            <button
+              type="button"
+              onClick={() => setSubTab('link')}
+              className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[#e85d2a] hover:text-[#f58a5f] font-medium whitespace-nowrap"
+            >
+              <span>Connect to enable</span>
+            </button>
+          )}
+          {!isFeeding && printer.connected && feedMm >= 1000 && (
+            <span className="hidden lg:inline-flex items-center gap-1 text-[10.5px] text-amber-300/90 font-medium whitespace-nowrap">
+              Long feed ({selectedFeedLabel}) · Stop available
+            </span>
+          )}
+        </div>
+
+        {/* Bottom progress line during active roll motion */}
+        {isFeeding && rollFeedState && (
+          <div className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#20232b] overflow-hidden">
+            <div
+              className="h-full bg-[#e85d2a] transition-all duration-150"
+              style={{ width: `${feedPct}%` }}
+            />
+          </div>
+        )}
+      </div>
+
       {/* Sub-navigation bar */}
       <div className="shrink-0 px-3 sm:px-5 py-2 border-b border-[#20232b] bg-[#141519] flex items-center justify-between gap-2 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-0">

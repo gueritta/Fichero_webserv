@@ -590,6 +590,16 @@ export function useElementActions({
     [appendLog]
   );
 
+  const handleAdjustRollLength = useCallback((deltaMm: number) => {
+    if (!Number.isFinite(deltaMm) || deltaMm === 0) return;
+    setRollTracker((prev) => {
+      const printedLengthMm = Math.max(0, Math.round((prev.printedLengthMm + deltaMm) * 10) / 10);
+      const next: RollTrackerState = { ...prev, printedLengthMm };
+      saveRollTracker(next);
+      return next;
+    });
+  }, []);
+
   const handleSaveSheetPreset = useCallback(
     (name: string) => {
       const cleanName = name.trim();
@@ -665,5 +675,6 @@ export function useElementActions({
     handleManualResetRoll,
     handleChangeRollTotalLengthM,
     handleConsumeRollLength,
+    handleAdjustRollLength,
   };
 }

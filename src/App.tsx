@@ -59,6 +59,7 @@ export default function App() {
   const selectedIdRef = useRef<string | null>(null);
   const cancelPendingPreviewRef = useRef<() => void>(() => {});
   const refreshServerAssetsRef = useRef<() => Promise<void>>(async () => {});
+  const adjustRollLengthRef = useRef<(deltaMm: number) => void>(() => {});
 
   const shell = useShellLayout({ sceneRef, selectedIdRef });
 
@@ -77,6 +78,7 @@ export default function App() {
     eraserMode: shell.eraserMode,
     setEraserMode: shell.setEraserMode,
     cancelPendingPreviewRef,
+    onAdjustRollLength: useCallback((deltaMm: number) => adjustRollLengthRef.current(deltaMm), []),
   });
 
   const onHydrateAssets = useCallback(() => refreshServerAssetsRef.current(), []);
@@ -111,6 +113,8 @@ export default function App() {
     setLeftRailTab: shell.setLeftRailTab,
     setClipboardCount: shell.setClipboardCount,
   });
+
+  adjustRollLengthRef.current = actions.handleAdjustRollLength;
 
   const assets = useAssetAndPreview({
     scene: history.scene,
@@ -532,6 +536,9 @@ export default function App() {
         onForgetWebBle={(deviceId) => void pq.handleForgetWebBle(deviceId)}
         onUseWebBle={pq.handleUseWebBle}
         onUseBridge={pq.handleUseBridge}
+        rollFeedState={pq.rollFeedState}
+        onFeedRoll={(direction, mm) => void pq.handleFeedRoll(direction, mm)}
+        onStopFeed={pq.handleStopFeed}
         defaultDither={defaultDither}
         sceneDither={history.scene.dither}
         previewQuality={previewQuality}

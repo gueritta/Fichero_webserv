@@ -52,6 +52,7 @@ const EMPTY_STATUS: PrinterStatusInfo = {
 export class PrinterClient {
   private webble = new WebBleTransport();
   private choice: TransportChoice | null = null;
+  private feedAbortController: AbortController | null = null;
 
   /** Re-run platform detection (also called on boot). */
   async detect(): Promise<TransportChoice> {
@@ -223,6 +224,58 @@ export class PrinterClient {
       return { ok: Boolean(data.ok), error: data.error ?? '' };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** Stop any in-progress roll feed / reverse operation. */
+  stopFeed(): void {
+    this.webble.stopFeed();
+    if (this.feedAbortController) {
+      this.feedAbortController.abort();
+      this.feedAbortController = null;
+    }
+  }
+
+  /** Unroll ('forward') or reverse ('reverse') the paper roll by `mm` millimeters. */
+  async feedRoll(
+    direction: 'forward' | 'reverse',
+    mm: number,
+    onProgress?: (movedMm: number, totalMm: number) => void
+  ): Promise<{ ok: boolean; movedMm: number; aborted: boolean; error: string }> {
+    if (!this.choice) await this.detect();
+    if (this.choice?.kind === 'webble') {
+      return this.webble.feedRoll(direction, mm, onProgress);
+    }
+    const base = normalizeBridgeUrl(this.choice?.bridgeUrl || '');
+    if (!base) {
+      return { ok: false, movedMm: 0, aborted: false, error: 'No bridge URL configured.' };
+    }
+    const ctl = new AbortController();
+    this.feedAbortController = ctl;
+    try {
+      const resp = await fetch(`${base}/api/feed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ direction, mm }),
+        signal: ctl.signal,
+      });
+      if (!resp.ok) {
+        if (resp.status === 404) {
+          throw new Error('Bridge does not expose /api/feed endpoint.');
+        }
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = await resp.json().catch(() => ({ ok: true }));
+      const movedMm = typeof data.movedMm === 'number' ? data.movedMm : mm;
+      onProgress?.(movedMm, mm);
+      return { ok: Boolean(data.ok ?? true), movedMm, aborted: false, error: data.error ?? '' };
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') {
+        return { ok: true, movedMm: 0, aborted: true, error: '' };
+      }
+      return { ok: false, movedMm: 0, aborted: false, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      if (this.feedAbortController === ctl) this.feedAbortController = null;
     }
   }
 }

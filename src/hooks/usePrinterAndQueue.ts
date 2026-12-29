@@ -45,6 +45,14 @@ export interface UsePrinterAndQueueParams {
   eraserMode: boolean;
   setEraserMode: (v: boolean) => void;
   cancelPendingPreviewRef: React.MutableRefObject<() => void>;
+  onAdjustRollLength?: (deltaMm: number) => void;
+}
+
+export interface RollFeedState {
+  active: boolean;
+  direction: 'forward' | 'reverse';
+  targetMm: number;
+  movedMm: number;
 }
 
 export function usePrinterAndQueue({
@@ -62,6 +70,7 @@ export function usePrinterAndQueue({
   eraserMode,
   setEraserMode,
   cancelPendingPreviewRef,
+  onAdjustRollLength,
 }: UsePrinterAndQueueParams) {
   const [logs, setLogs] = useState<StudioLogEntry[]>(() => [
     {
@@ -94,6 +103,7 @@ export function usePrinterAndQueue({
   const [bleDeviceName, setBleDeviceName] = useState<string | null>(() => printerClient.getWebBleDeviceName());
   const [rememberedBleDevices, setRememberedBleDevices] = useState<BleDeviceSummary[]>([]);
   const [cancellingPrint, setCancellingPrint] = useState(false);
+  const [rollFeedState, setRollFeedState] = useState<RollFeedState | null>(null);
 
   const refreshRememberedBle = useCallback(async () => {
     const list = await printerClient.getRememberedBleDevices();
@@ -573,6 +583,61 @@ export function usePrinterAndQueue({
     void pollPrinter();
   }, [printer.bridgeUrl, pollPrinter, showToast]);
 
+  const handleStopFeed = useCallback(() => {
+    printerClient.stopFeed();
+    appendLog('warn', 'printer', 'Paper roll motion stopped by user');
+  }, [appendLog]);
+
+  const handleFeedRoll = useCallback(
+    async (direction: 'forward' | 'reverse', mm: number) => {
+      if (rollFeedState?.active) return;
+      if (!printer.connected) {
+        showToast('Connect a printer first to move the roll');
+        return;
+      }
+      const safeMm = Math.max(1, Math.round(mm));
+      const label = safeMm >= 10 ? `${safeMm / 10} cm` : `${safeMm} mm`;
+      const actionVerb = direction === 'forward' ? 'Unroll' : 'Reverse roll';
+      const escCmd = direction === 'forward' ? 'ESC J' : 'ESC K';
+
+      setRollFeedState({ active: true, direction, targetMm: safeMm, movedMm: 0 });
+      appendLog(
+        'packet',
+        'printer',
+        `${actionVerb} ${label}`,
+        `${transportKind === 'webble' ? `${escCmd} via Web Bluetooth` : 'POST /api/feed'}`
+      );
+
+      try {
+        const res = await printerClient.feedRoll(direction, safeMm, (movedMm) => {
+          setRollFeedState((prev) => (prev ? { ...prev, movedMm } : prev));
+        });
+        const movedMm = res.movedMm || 0;
+        if (movedMm > 0 && onAdjustRollLength) {
+          onAdjustRollLength(direction === 'forward' ? movedMm : -movedMm);
+        }
+        if (res.aborted) {
+          const movedLabel = movedMm >= 10 ? `${(movedMm / 10).toFixed(1)} cm` : `${Math.round(movedMm)} mm`;
+          appendLog('warn', 'printer', `${actionVerb} stopped at ${movedLabel}`);
+          showToast(`Stopped at ${movedLabel}`);
+        } else if (!res.ok) {
+          appendLog('error', 'printer', `${actionVerb} failed`, res.error || 'Unknown error');
+          showToast(`${actionVerb} failed: ${res.error || 'error'}`);
+        } else {
+          appendLog('info', 'printer', `${actionVerb} complete (${label})`);
+          showToast(direction === 'forward' ? `Unrolled ${label}` : `Reversed ${label}`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        appendLog('error', 'printer', `${actionVerb} error`, msg);
+        showToast(`${actionVerb} failed: ${msg}`);
+      } finally {
+        setRollFeedState(null);
+      }
+    },
+    [rollFeedState?.active, printer.connected, transportKind, onAdjustRollLength, appendLog, showToast]
+  );
+
   const handleOpenPrintReview = useCallback(
     (mode: 'label' | 'divide' = 'label') => {
       setReviewInitialMode(mode);
@@ -631,5 +696,8 @@ export function usePrinterAndQueue({
     terminalHasAlert,
     queuedCount,
     printInProgress,
+    rollFeedState,
+    handleFeedRoll,
+    handleStopFeed,
   };
 }

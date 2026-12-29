@@ -12,6 +12,8 @@
  * builds it, like bridge.py does.
  */
 
+import { DOTS_PER_MM } from '../types/studio';
+
 export const WEB_BLE_ERROR = {
   NOT_SUPPORTED: 'Web Bluetooth is not available in this browser.',
   NOT_CONNECTED: 'No printer connected. Tap Connect to pick the FICHERO device.',
@@ -117,6 +119,7 @@ export class WebBleTransport {
   private discarded = false;
   private connected = false;
   private printing = false;
+  private feedAbort = false;
   private deviceName: string | null = null;
   private deviceId: string | null = null;
   private phase: BleConnectPhase = 'idle';
@@ -704,6 +707,72 @@ export class WebBleTransport {
     for (let i = 0; i + 1 < b.length; i++) if (b[i] === 0xaa) return true;
     for (let i = 0; i + 1 < b.length; i++) if (b[i] === 0x4f && b[i + 1] === 0x4b) return true;
     return false;
+  }
+
+  /** Signal an active roll feed / reverse operation to halt after the current step. */
+  stopFeed(): void {
+    this.feedAbort = true;
+  }
+
+  /**
+   * Unroll (forward: ESC J n) or reverse (backfeed: ESC K n) the thermal paper roll.
+   * Large distances are chunked into steps of <= 240 dots (~30 mm) so single-byte
+   * ESC/POS step counts never overflow and the user can stop mid-motion.
+   */
+  async feedRoll(
+    direction: 'forward' | 'reverse',
+    mm: number,
+    onProgress?: (movedMm: number, totalMm: number) => void
+  ): Promise<{ ok: boolean; movedMm: number; aborted: boolean; error: string }> {
+    if (!this.isConnected()) {
+      return { ok: false, movedMm: 0, aborted: false, error: WEB_BLE_ERROR.NOT_CONNECTED };
+    }
+    if (this.printing) {
+      return { ok: false, movedMm: 0, aborted: false, error: 'Printer is busy with another operation.' };
+    }
+    const targetMm = Math.max(1, Math.round(mm));
+    const totalDots = Math.max(1, Math.round(targetMm * DOTS_PER_MM));
+    const MAX_STEP_DOTS = 240;
+    const cmdByte = direction === 'forward' ? 0x4a : 0x4b; // ESC J (feed) / ESC K (reverse)
+
+    this.printing = true;
+    this.feedAbort = false;
+    this.discarded = false;
+    let sentDots = 0;
+
+    try {
+      // Short wakeup pulse so sleeping printers accept the feed sequence immediately.
+      await this.writeBytes(new Uint8Array(6));
+      await new Promise((r) => setTimeout(r, 40));
+
+      while (sentDots < totalDots) {
+        if (this.feedAbort) {
+          const movedMm = Math.round((sentDots / DOTS_PER_MM) * 10) / 10;
+          return { ok: true, movedMm, aborted: true, error: '' };
+        }
+        const step = Math.min(MAX_STEP_DOTS, totalDots - sentDots);
+        await this.writeBytes(new Uint8Array([0x1b, cmdByte, step]));
+        sentDots += step;
+        const movedMm = Math.min(targetMm, Math.round((sentDots / DOTS_PER_MM) * 10) / 10);
+        onProgress?.(movedMm, targetMm);
+        if (sentDots < totalDots) {
+          // Give the stepper motor a brief window to execute & keep Stop responsive.
+          await new Promise((r) => setTimeout(r, 35));
+        }
+      }
+      return { ok: true, movedMm: targetMm, aborted: false, error: '' };
+    } catch (e) {
+      const movedMm = Math.round((sentDots / DOTS_PER_MM) * 10) / 10;
+      return {
+        ok: false,
+        movedMm,
+        aborted: this.feedAbort,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    } finally {
+      this.printing = false;
+      this.feedAbort = false;
+    }
   }
 
   private b64ToBytes(b64: string): Uint8Array {

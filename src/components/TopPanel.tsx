@@ -11,6 +11,7 @@ import type {
   TopPanelTab,
 } from '../types/studio';
 import type { BleConnectPhase, BleDeviceSummary } from '../utils/printerClient';
+import type { RollFeedState } from '../hooks/usePrinterAndQueue';
 import type { PacketTelemetry, StudioLogEntry } from '../utils/studioLog';
 import {
   TOP_PANEL_MAX_HEIGHT_RATIO,
@@ -77,6 +78,9 @@ interface TopPanelProps {
   onForgetWebBle: (deviceId?: string) => void;
   onUseWebBle: () => void;
   onUseBridge: () => void;
+  rollFeedState: RollFeedState | null;
+  onFeedRoll: (direction: 'forward' | 'reverse', mm: number) => void;
+  onStopFeed: () => void;
   defaultDither: DitherMode;
   sceneDither: DitherMode;
   previewQuality: PreviewQuality;
@@ -143,6 +147,9 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   onForgetWebBle,
   onUseWebBle,
   onUseBridge,
+  rollFeedState,
+  onFeedRoll,
+  onStopFeed,
   defaultDither,
   sceneDither,
   previewQuality,
@@ -364,6 +371,9 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           onForgetWebBle={onForgetWebBle}
           onUseWebBle={onUseWebBle}
           onUseBridge={onUseBridge}
+          rollFeedState={rollFeedState}
+          onFeedRoll={onFeedRoll}
+          onStopFeed={onStopFeed}
         />
       )}
 
