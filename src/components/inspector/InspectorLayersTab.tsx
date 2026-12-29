@@ -114,9 +114,11 @@ export const InspectorLayersTab: React.FC<InspectorLayersTabProps> = ({
                     ? 'SVG'
                     : item.type === 'image'
                       ? 'IMG'
-                      : item.type === 'shape'
-                        ? 'SHP'
-                        : 'TXT';
+                      : item.type === 'ruler'
+                        ? 'RUL'
+                        : item.type === 'shape'
+                          ? 'SHP'
+                          : 'TXT';
           const label =
             item.type === 'text'
               ? item.text.slice(0, 26) || 'Text'
@@ -130,7 +132,9 @@ export const InspectorLayersTab: React.FC<InspectorLayersTabProps> = ({
                       ? item.originalName || 'Markdown'
                       : item.type === 'image'
                         ? item.asset?.originalName || 'Image'
-                        : item.kind;
+                        : item.type === 'ruler'
+                          ? `Ruler (${item.units.join(' · ')})`
+                          : item.kind;
           return (
             <div
               key={item.id}

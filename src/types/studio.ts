@@ -36,7 +36,7 @@ export interface DitherOptions {
   /** Deterministic RNG seed for reproducible noise dithering (default 1337). */
   seed?: number;
 }
-export type ElementType = 'text' | 'counter' | 'shape' | 'barcode' | 'image' | 'markdown' | 'svg';
+export type ElementType = 'text' | 'counter' | 'shape' | 'barcode' | 'image' | 'markdown' | 'svg' | 'ruler';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
 export type ShapeDash = 'solid' | 'dashed' | 'dotted' | 'dashdot' | 'none';
 export type BarcodeFormat = 'code128' | 'code39' | 'ean13' | 'ean8' | 'upca' | 'itf' | 'qr';
@@ -289,6 +289,26 @@ export interface SvgElement extends BaseElement {
   asset?: AssetRef;
 }
 
+export type RulerUnit = 'cm' | 'inch' | 'pt' | 'px';
+export type RulerOrientation = 'top' | 'bottom' | 'both';
+
+export interface RulerElement extends BaseElement {
+  type: 'ruler';
+  h: number; // mm
+  units: RulerUnit[];
+  dpi: number;
+  showDpiLegend: boolean;
+  showUnitLabels: boolean;
+  showNumbers: boolean;
+  showBaseline: boolean;
+  startOffsetMm: number;
+  tickSide: RulerOrientation;
+  strokeWidthMm: number;
+  /** Dynamically copies media paper width (scene.label.w, x = 0) when media size changes. */
+  matchMediaWidth: boolean;
+  invert?: boolean;
+}
+
 export type SceneElement =
   | TextElement
   | CounterElement
@@ -296,7 +316,8 @@ export type SceneElement =
   | BarcodeElement
   | ImageElement
   | MarkdownElement
-  | SvgElement;
+  | SvgElement
+  | RulerElement;
 
 export interface NupConfig {
   enabled: boolean;

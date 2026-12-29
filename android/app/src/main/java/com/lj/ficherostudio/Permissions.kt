@@ -17,9 +17,16 @@ object Permissions {
     private const val REQ = 4210
 
     fun ensureBluetooth(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val need = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            .filter { ContextCompat.checkSelfPermission(activity, it) != PackageManager.PERMISSION_GRANTED }
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            return
+        }
+        val need = perms.filter {
+            ContextCompat.checkSelfPermission(activity, it) != PackageManager.PERMISSION_GRANTED
+        }
         if (need.isEmpty()) return
         ActivityCompat.requestPermissions(activity, need.toTypedArray(), REQ)
     }

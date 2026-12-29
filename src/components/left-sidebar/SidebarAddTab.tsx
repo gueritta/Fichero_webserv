@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Minus,
   PenTool,
+  Ruler,
   Sparkles,
   Square,
   Type,
@@ -21,7 +22,8 @@ export type AddElementKind =
   | 'rect'
   | 'ellipse'
   | 'markdown'
-  | 'svg';
+  | 'svg'
+  | 'ruler';
 
 export interface SidebarAddTabProps {
   onAddElement: (kind: AddElementKind) => void;
@@ -90,6 +92,14 @@ export const SidebarAddTab: React.FC<SidebarAddTabProps> = ({
           >
             <PenTool className="w-4 h-4 text-[#e85d2a]" />
             <span className="text-[12px] font-medium text-[#eceef2]">Vector SVG</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onAddElement('ruler')}
+            className="p-2.5 rounded-lg bg-[#1e2026] hover:bg-[#272a33] border border-[#2b2e37] flex flex-col items-start gap-1.5 text-left transition-colors col-span-2"
+          >
+            <Ruler className="w-4 h-4 text-[#e85d2a]" />
+            <span className="text-[12px] font-medium text-[#eceef2]">Ruler (cm / in / pt / px)</span>
           </button>
         </div>
       </div>

@@ -24,6 +24,7 @@ export type TerminalTab = TerminalSubTab;
 
 const DRAWER_TABS: readonly { id: TerminalTab; label: string }[] = [
   { id: 'console', label: 'Console' },
+  { id: 'wire', label: 'BT Wire' },
   { id: 'cli', label: 'Command' },
   { id: 'hex', label: 'Output / Hex' },
 ];
@@ -83,7 +84,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   const errorCount = useMemo(() => logs.filter((l) => l.level === 'error').length, [logs]);
 
   useEffect(() => {
-    if (!open || !autoScroll || tab === 'hex') return;
+    if (!open || !autoScroll || tab === 'hex' || tab === 'wire') return;
     const el = listRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
@@ -195,7 +196,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             className="min-h-[32px] px-2.5 rounded-md bg-[#262932] text-white text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap"
           >
             <Terminal className="w-3.5 h-3.5 text-[#e85d2a] shrink-0" />
-            <span>{tab === 'console' ? 'Console' : tab === 'cli' ? 'Command' : 'Output / Hex'}</span>
+            <span>{tab === 'console' ? 'Console' : tab === 'wire' ? 'BT Wire' : tab === 'cli' ? 'Command' : 'Output / Hex'}</span>
             {tab === 'console' && (errorCount > 0 || warnCount > 0) && (
               <span
                 className={`font-mono text-[9px] px-1 rounded ${
@@ -293,7 +294,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             </div>
           )}
 
-          {tab !== 'hex' && (
+          {tab !== 'hex' && tab !== 'wire' && (
             <div className="hidden sm:flex items-center gap-0.5">
               <button
                 type="button"
@@ -325,7 +326,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           )}
 
           {/* Narrow actions overflow menu (< 640px) */}
-          {tab !== 'hex' && (
+          {tab !== 'hex' && tab !== 'wire' && (
             <div ref={actionsMenuRef} className="relative sm:hidden">
               <button
                 type="button"
@@ -434,6 +435,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         onCmdInputChange={setCmdInput}
         onCmdKeyDown={handleKeyDown}
         onSubmitCommand={submitCommand}
+        onToast={onToast}
       />
     </section>
   );

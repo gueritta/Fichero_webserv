@@ -8,6 +8,7 @@ import {
   Minus,
   PenTool,
   QrCode,
+  Ruler,
   Square,
   Type,
   X,
@@ -22,7 +23,8 @@ export type AddElementKind =
   | 'rect'
   | 'ellipse'
   | 'markdown'
-  | 'svg';
+  | 'svg'
+  | 'ruler';
 
 interface AddPaletteProps {
   onAddElement: (kind: AddElementKind) => void;
@@ -64,6 +66,7 @@ const MENU_ITEMS: MenuItem[] = [
   { id: 'line', label: 'Line', hint: 'Divider stroke', icon: Minus, mode: 'add', kind: 'line' },
   { id: 'rect', label: 'Rect', hint: 'Box / border', icon: Square, mode: 'add', kind: 'rect' },
   { id: 'ellipse', label: 'Oval', hint: 'Circle / ellipse', icon: Circle, mode: 'add', kind: 'ellipse' },
+  { id: 'ruler', label: 'Ruler', hint: 'cm / in / pt / px', icon: Ruler, mode: 'add', kind: 'ruler' },
 ];
 
 const ITEM_CLASS =

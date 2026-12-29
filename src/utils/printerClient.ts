@@ -13,8 +13,11 @@ import {
   type BleConnectPhase,
   type BleDeviceSummary,
   type WebBlePrinterInfo,
+  type WireChannel,
+  type WireDirection,
+  type WirePacket,
 } from './webBleTransport';
-export type { BleConnectOptions, BleConnectPhase, BleDeviceSummary };
+export type { BleConnectOptions, BleConnectPhase, BleDeviceSummary, WireChannel, WireDirection, WirePacket };
 import {
   detectTransport,
   normalizeBridgeUrl,
@@ -114,6 +117,51 @@ export class PrinterClient {
 
   webbleDiag(): string {
     return this.webble.diag();
+  }
+
+  onWirePacket(fn: (pkt: WirePacket) => void): () => void {
+    return this.webble.onWirePacket(fn);
+  }
+
+  getWireLog(): WirePacket[] {
+    return this.webble.getWireLog();
+  }
+
+  clearWireLog(): void {
+    this.webble.clearWireLog();
+  }
+
+  /** Send raw bytes over active BLE connection (or report cleanly when offline / bridge). */
+  async sendRawBytes(
+    payload: Uint8Array,
+    options?: { envelope?: boolean; note?: string; waitReplyMs?: number }
+  ): Promise<{ ok: boolean; error: string }> {
+    if (!this.choice) await this.detect();
+    if (this.choice?.kind === 'webble' || this.webble.isConnected()) {
+      return this.webble.sendRawBytes(payload, options);
+    }
+    const base = normalizeBridgeUrl(this.choice?.bridgeUrl || '');
+    if (!base) {
+      return { ok: false, error: 'No printer connected. Connect via Bluetooth (or paste hex and tap Decode).' };
+    }
+    try {
+      const hex = Array.from(payload, (b) => b.toString(16).padStart(2, '0')).join('');
+      const resp = await fetch(`${base}/api/raw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hex, envelope: Boolean(options?.envelope) }),
+      });
+      if (!resp.ok) {
+        if (resp.status === 404) {
+          return { ok: false, error: 'HTTP bridge does not expose /api/raw (use direct Web Bluetooth to send raw bytes).' };
+        }
+        return { ok: false, error: `HTTP ${resp.status}` };
+      }
+      const data = await resp.json().catch(() => ({ ok: true }));
+      return { ok: Boolean(data.ok ?? true), error: data.error ?? '' };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   /** Ask the browser to pick a printer, bond/connect, and subscribe (Web Bluetooth only). */

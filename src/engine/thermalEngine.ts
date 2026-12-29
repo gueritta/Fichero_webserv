@@ -6,6 +6,7 @@ import {
   MarkdownElement,
   MAX_WIDTH_MM,
   RenderResult,
+  RulerElement,
   ShapeElement,
   SvgElement,
   TextElement,
@@ -29,6 +30,7 @@ import {
   renderDivideTiles,
 } from './thermal/imageRenderer';
 import { drawShape } from './thermal/shapeRenderer';
+import { drawRuler } from './thermal/rulerRenderer';
 import { renderSvgElementToCanvas } from './thermal/svgRenderer';
 import { drawStyledText, resolveCounterText } from './thermal/textAndCounter';
 
@@ -225,6 +227,10 @@ export async function renderScene(
           }
           ctx.restore();
           continue;
+        } else if (el.type === 'ruler') {
+          drawRuler(ctx, { ...(el as RulerElement), w: innerW / effScale, h: innerH / effScale, invert: elDeco.invert ? true : Boolean(el.invert) }, effScale);
+          ctx.restore();
+          continue;
         }
       }
 
@@ -362,6 +368,8 @@ export async function renderScene(
         } catch {
           drawMissingAssetPlaceholder(ctx, 0, 0, ew, eh, 'SVG ERR', effScale);
         }
+      } else if (el.type === 'ruler') {
+        drawRuler(ctx, el as RulerElement, effScale);
       }
 
       ctx.restore();

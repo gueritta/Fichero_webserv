@@ -81,6 +81,9 @@ export function getElementHeightMm(el: SceneElement): number {
   if (el.type === 'svg') {
     return round1(Math.max(4, el.h || 18));
   }
+  if (el.type === 'ruler') {
+    return round1(Math.max(4, el.h || 16));
+  }
   return round1(Math.max(1, el.h ?? 8));
 }
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { PacketTelemetry, StudioLogEntry } from '../../utils/studioLog';
+import { BleTerminalPane } from './BleTerminalPane';
 import {
   LEVEL_BADGE,
   SOURCE_COLOR,
@@ -17,6 +18,7 @@ export interface TopPanelTerminalTabProps {
   onCmdInputChange: (val: string) => void;
   onCmdKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   onSubmitCommand: (e: React.FormEvent) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const TopPanelTerminalTab: React.FC<TopPanelTerminalTabProps> = ({
@@ -29,7 +31,12 @@ export const TopPanelTerminalTab: React.FC<TopPanelTerminalTabProps> = ({
   onCmdInputChange,
   onCmdKeyDown,
   onSubmitCommand,
+  onToast,
 }) => {
+  if (termTab === 'wire') {
+    return <BleTerminalPane onToast={onToast} />;
+  }
+
   if (termTab === 'hex') {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto p-3 font-mono text-[11px] space-y-3 bg-[#0e0f12]">

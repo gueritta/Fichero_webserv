@@ -32,7 +32,15 @@ export const GeometrySection: React.FC<GeometrySectionProps> = ({
         label="X (mm)"
         value={el.x}
         step={DEFAULT_STEP_MM}
-        onChange={(val, commit) => onChangeElement(el.id, { x: val ?? 0 }, commit, 'Move X')}
+        min={el.type === 'ruler' ? -2000 : undefined}
+        onChange={(val, commit) => {
+          const nextX = val ?? 0;
+          if (el.type === 'ruler' && el.matchMediaWidth && Math.abs(nextX) > 0.05) {
+            onChangeElement(el.id, { x: nextX, matchMediaWidth: false }, commit, 'Move X');
+            return;
+          }
+          onChangeElement(el.id, { x: nextX }, commit, 'Move X');
+        }}
       />
       <MmStepperInput
         label="Y (mm)"
@@ -41,14 +49,19 @@ export const GeometrySection: React.FC<GeometrySectionProps> = ({
         onChange={(val, commit) => onChangeElement(el.id, { y: val ?? 0 }, commit, 'Move Y')}
       />
       <MmStepperInput
-        label="W (mm)"
+        label={el.type === 'ruler' && el.matchMediaWidth ? 'W (mm · dyn)' : 'W (mm)'}
         value={el.w}
         step={DEFAULT_STEP_MM}
-        min={1}
-        max={labelWidthMm}
-        onChange={(val, commit) =>
-          onChangeElement(el.id, { w: Math.max(1, val ?? 1) }, commit, 'Resize W')
-        }
+        min={el.type === 'ruler' ? 5 : 1}
+        max={el.type === 'ruler' ? 2000 : labelWidthMm}
+        onChange={(val, commit) => {
+          const nextW = Math.max(el.type === 'ruler' ? 5 : 1, val ?? 1);
+          if (el.type === 'ruler' && el.matchMediaWidth && Math.abs(nextW - labelWidthMm) > 0.05) {
+            onChangeElement(el.id, { w: nextW, matchMediaWidth: false }, commit, 'Resize W');
+            return;
+          }
+          onChangeElement(el.id, { w: nextW }, commit, 'Resize W');
+        }}
       />
       <MmStepperInput
         label="H (mm)"

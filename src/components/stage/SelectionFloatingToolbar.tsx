@@ -47,6 +47,7 @@ const ELEMENT_TYPE_LABELS: Record<SceneElement['type'], string> = {
   shape: 'Shape',
   counter: 'Counter',
   markdown: 'Markdown',
+  ruler: 'Ruler',
 };
 
 const POPOVER_TILE_CLASS =

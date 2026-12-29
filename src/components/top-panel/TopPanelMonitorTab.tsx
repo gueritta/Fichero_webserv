@@ -94,6 +94,7 @@ export interface TopPanelMonitorTabProps {
   onFeedRoll: (direction: 'forward' | 'reverse', mm: number) => void;
   onStopFeed: () => void;
   debugMode?: boolean;
+  onToast?: (msg: string) => void;
 }
 
 const ROLL_FEED_STORAGE_KEY = 'fichero_studio_roll_feed_mm_v1';
@@ -207,6 +208,7 @@ export const TopPanelMonitorTab: React.FC<TopPanelMonitorTabProps> = ({
   onFeedRoll,
   onStopFeed,
   debugMode = false,
+  onToast,
 }) => {
   const [subTab, setSubTab] = useState<MonitorSubTab>(initialSubTab);
   const [feedMm, setFeedMm] = useState<number>(() => loadPreferredFeedMm());
@@ -1056,7 +1058,7 @@ export const TopPanelMonitorTab: React.FC<TopPanelMonitorTabProps> = ({
                   ))}
                 </div>
               )}
-              {termTab !== 'hex' && (
+              {termTab !== 'hex' && termTab !== 'wire' && (
                 <>
                   <button
                     type="button"
@@ -1086,6 +1088,7 @@ export const TopPanelMonitorTab: React.FC<TopPanelMonitorTabProps> = ({
             onCmdInputChange={onCmdInputChange}
             onCmdKeyDown={onCmdKeyDown}
             onSubmitCommand={onSubmitCommand}
+            onToast={onToast}
           />
         </div>
       )}

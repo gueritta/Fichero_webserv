@@ -190,7 +190,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   const orderedHistory = useMemo(() => [...historyNodes].reverse(), [historyNodes]);
 
   useEffect(() => {
-    if (!open || activeTab !== 'terminal' || !autoScroll || termTab === 'hex') return;
+    if (!open || activeTab !== 'terminal' || !autoScroll || termTab === 'hex' || termTab === 'wire') return;
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [filteredLogs.length, open, activeTab, autoScroll, termTab]);
@@ -379,6 +379,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           onFeedRoll={onFeedRoll}
           onStopFeed={onStopFeed}
           debugMode={debugMode}
+          onToast={onToast}
         />
       )}
 

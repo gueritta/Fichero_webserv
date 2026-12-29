@@ -56,6 +56,21 @@ export interface WebBlePrinterInfo {
   serial: string | null;
 }
 
+export type WireChannel = 'ff01' | 'ff02' | 'ff03' | 'bridge';
+export type WireDirection = 'tx' | 'rx';
+
+export interface WirePacket {
+  id: number;
+  ts: number;
+  direction: WireDirection;
+  channel: WireChannel;
+  bytes: number[];
+  /** Optional concise note (e.g. raster summary or envelope marker). */
+  note?: string;
+}
+
+const MAX_WIRE_LOG = 300;
+
 const KNOWN_PRINTER_PREFIXES = ['FICHERO', 'Fichero', 'AiYin', 'Luck', 'LX', '6181', 'M02', 'A4'];
 
 // Minimal structural types for the Web Bluetooth API (not in default TS DOM lib).
@@ -126,12 +141,58 @@ export class WebBleTransport {
   private lastError: string | null = null;
   private onDisconnectListener: (() => void) | null = null;
   private stateListeners = new Set<() => void>();
+  private wireLog: WirePacket[] = [];
+  private wireSeq = 1;
+  private wireListeners = new Set<(pkt: WirePacket) => void>();
 
   onStateChange(fn: () => void): () => void {
     this.stateListeners.add(fn);
     return () => {
       this.stateListeners.delete(fn);
     };
+  }
+
+  onWirePacket(fn: (pkt: WirePacket) => void): () => void {
+    this.wireListeners.add(fn);
+    return () => {
+      this.wireListeners.delete(fn);
+    };
+  }
+
+  getWireLog(): WirePacket[] {
+    return this.wireLog.slice();
+  }
+
+  clearWireLog(): void {
+    this.wireLog = [];
+  }
+
+  private recordWire(
+    direction: WireDirection,
+    channel: WireChannel,
+    bytes: readonly number[] | Uint8Array,
+    note?: string
+  ): WirePacket {
+    const pkt: WirePacket = {
+      id: this.wireSeq++,
+      ts: Date.now(),
+      direction,
+      channel,
+      bytes: Array.from(bytes, (b) => b & 0xff),
+      note,
+    };
+    this.wireLog.push(pkt);
+    if (this.wireLog.length > MAX_WIRE_LOG) {
+      this.wireLog.splice(0, this.wireLog.length - MAX_WIRE_LOG);
+    }
+    this.wireListeners.forEach((fn) => {
+      try {
+        fn(pkt);
+      } catch {
+        // ignore listener errors
+      }
+    });
+    return pkt;
   }
 
   private emitState(): void {
@@ -188,6 +249,21 @@ export class WebBleTransport {
   /** Return printers already permitted in this browser (no prompt, no Android Settings needed on reconnect). */
   async getRememberedDevices(): Promise<BleDeviceSummary[]> {
     if (!this.canListRemembered()) {
+      const n = this.native();
+      if (n && typeof n.pairedNames === 'function') {
+        try {
+          const names = JSON.parse(String(n.pairedNames() || '[]')) as string[];
+          if (Array.isArray(names) && names.length > 0) {
+            return names.map((nm) => ({
+              id: `native:${nm}`,
+              name: String(nm),
+              connected: this.connected && this.deviceName === String(nm),
+            }));
+          }
+        } catch {
+          // fall through to saved meta
+        }
+      }
       const saved = loadLastBleDeviceMeta();
       return saved ? [{ id: saved.id || 'last', name: saved.name, connected: this.connected }] : [];
     }
@@ -246,7 +322,7 @@ export class WebBleTransport {
 
     // Chemin WebView Android : pont natif BluetoothGatt.
     if (!this.hasBrowserBluetooth() && this.hasNativeBridge()) {
-      return this.connectNative(options.onPhase);
+      return this.connectNative(options.onPhase, options.acceptAll ?? true);
     }
 
     const showAll = options.acceptAll ?? true;
@@ -290,7 +366,16 @@ export class WebBleTransport {
   /** One-tap reconnect to a previously permitted printer without opening the picker. */
   async reconnectRemembered(deviceId?: string, onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
     if (!this.hasBrowserBluetooth()) {
-      if (this.hasNativeBridge()) return this.connectNative(onPhase);
+      if (this.hasNativeBridge()) {
+        if (deviceId && deviceId.startsWith('native:')) {
+          const name = deviceId.slice('native:'.length);
+          const n = this.native();
+          if (n && typeof n.connectByName === 'function') {
+            return this.connectNativeByName(name, onPhase);
+          }
+        }
+        return this.connectNative(onPhase, true);
+      }
       throw new Error(WEB_BLE_ERROR.NOT_SUPPORTED);
     }
     if (!this.canListRemembered()) {
@@ -395,7 +480,17 @@ export class WebBleTransport {
       }
 
       this.setPhase('subscribing', null, onPhase, 'Opening printer data channel…');
-      const svc = await this.server.getPrimaryService(SERVICE);
+      let svc: AnyBluetooth;
+      try {
+        svc = await this.server.getPrimaryService(SERVICE);
+      } catch {
+        // Right after first-time Android pairing, service discovery can briefly race.
+        await new Promise((r) => setTimeout(r, 350));
+        if (!this.device.gatt.connected) {
+          this.server = await this.device.gatt.connect();
+        }
+        svc = await this.server.getPrimaryService(SERVICE);
+      }
       this.writeChar = await svc.getCharacteristic(FF02);
       this.notify1 = await svc.getCharacteristic(FF01);
       this.notify3 = await svc.getCharacteristic(FF03);
@@ -411,10 +506,12 @@ export class WebBleTransport {
       this.notify1.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
         const b = this.bytesOf(e.target.value);
         for (const x of b) this.replyBuf.push(x);
+        this.recordWire('rx', 'ff01', b);
         this.ingestReport(b);
       });
       this.notify3.addEventListener('characteristicvaluechanged', (e: AnyBluetooth) => {
         const b = this.bytesOf(e.target.value);
+        this.recordWire('rx', 'ff03', b);
         if (b[0] === 0x01) {
           this.credit += b[1] || 0;
           this.wakeWaiters();
@@ -437,13 +534,83 @@ export class WebBleTransport {
 
   // ---- pont natif Android (WebView) ----------------------------------
 
-  private async connectNative(onPhase?: BleConnectOptions['onPhase']): Promise<BleDeviceSummary> {
+  private async waitNativeReady(
+    n: AnyBluetooth,
+    onPhase?: BleConnectOptions['onPhase'],
+    timeoutMs = 45000
+  ): Promise<BleDeviceSummary> {
+    const t0 = Date.now();
+    while (!n.isReady()) {
+      const errMsg = typeof n.error === 'function' ? String(n.error() || '') : '';
+      // Abort immediately on terminal native errors instead of spinning until timeout
+      if (
+        errMsg &&
+        !/^connect status \d+$/i.test(errMsg) &&
+        !/^retry/i.test(errMsg)
+      ) {
+        this.setPhase('error', errMsg, onPhase, errMsg);
+        throw new Error(errMsg);
+      }
+      if (Date.now() - t0 > timeoutMs) {
+        const msg = errMsg || 'Timed out waiting for printer selection or pairing.';
+        this.setPhase('error', msg, onPhase, msg);
+        throw new Error(msg);
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    this.connected = true;
+    this.deviceName =
+      typeof n.deviceName === 'function'
+        ? String(n.deviceName() || 'FICHERO Printer')
+        : 'FICHERO Printer';
+    this.deviceId = `native:${this.deviceName}`;
+    saveLastBleDeviceMeta(this.deviceId, this.deviceName);
+    this.replyBuf = [];
+    this.discarded = false;
+    this.setPhase('ready', null, onPhase, `Connected to ${this.deviceName}`);
+    return { id: this.deviceId, name: this.deviceName, connected: true };
+  }
+
+  private async connectNativeByName(
+    name: string,
+    onPhase?: BleConnectOptions['onPhase']
+  ): Promise<BleDeviceSummary> {
     const n = this.native()!;
-    this.setPhase('scanning', null, onPhase, 'Opening Android Bluetooth picker…');
+    this.setPhase('connecting', null, onPhase, `Reconnecting to ${name}…`);
+    this.bindNativeNotifications();
+    const ok = n.connectByName(name);
+    if (!ok) {
+      const msg = n.error?.() || WEB_BLE_ERROR.NO_DEVICE;
+      this.setPhase('error', msg, onPhase, msg);
+      throw new Error(msg);
+    }
+    return this.waitNativeReady(n, onPhase, 20000);
+  }
+
+  private async connectNative(
+    onPhase?: BleConnectOptions['onPhase'],
+    acceptAll = true
+  ): Promise<BleDeviceSummary> {
+    const n = this.native()!;
+    this.setPhase(
+      'scanning',
+      null,
+      onPhase,
+      acceptAll
+        ? 'Scanning all nearby Bluetooth devices (paired & unpaired)…'
+        : 'Scanning for nearby thermal printers…'
+    );
     // Bind the notification handler BEFORE the connect: the printer sends its
     // ff03 credit/MTU frames as soon as we subscribe, and we must not miss them.
     this.bindNativeNotifications();
-    if (typeof n.pick === 'function') {
+    if (typeof n.pickWithMode === 'function') {
+      const ok = n.pickWithMode(acceptAll);
+      if (!ok) {
+        const msg = n.error?.() || WEB_BLE_ERROR.NO_DEVICE;
+        this.setPhase('error', msg, onPhase, msg);
+        throw new Error(msg);
+      }
+    } else if (typeof n.pick === 'function') {
       const ok = n.pick();
       if (!ok) {
         const msg = n.error?.() || WEB_BLE_ERROR.NO_DEVICE;
@@ -451,25 +618,8 @@ export class WebBleTransport {
         throw new Error(msg);
       }
     }
-    this.setPhase('connecting', null, onPhase, 'Connecting & bonding printer…');
-    // attente de la connexion GATT (isReady) — 15 s max for first-time bond prompt
-    const t0 = Date.now();
-    while (!n.isReady()) {
-      if (Date.now() - t0 > 15000) {
-        const msg = n.error?.() || 'Timed out waiting for printer bond/connection.';
-        this.setPhase('error', msg, onPhase, msg);
-        throw new Error(msg);
-      }
-      await new Promise((r) => setTimeout(r, 120));
-    }
-    this.connected = true;
-    this.deviceName = typeof n.deviceName === 'function' ? String(n.deviceName() || 'FICHERO Printer') : 'FICHERO Printer';
-    this.deviceId = 'android-native';
-    saveLastBleDeviceMeta(this.deviceId, this.deviceName);
-    this.replyBuf = [];
-    this.discarded = false;
-    this.setPhase('ready', null, onPhase, `Connected to ${this.deviceName}`);
-    return { id: this.deviceId, name: this.deviceName, connected: true };
+    this.setPhase('connecting', null, onPhase, 'Choose device in Android picker to connect…');
+    return this.waitNativeReady(n, onPhase, 45000);
   }
 
   private nativeBound = false;
@@ -485,8 +635,10 @@ export class WebBleTransport {
       // `34fb`, so match on the embedded short form, not the tail.
       if (u.includes('ff01')) {
         for (const x of bytes) this.replyBuf.push(x);
+        this.recordWire('rx', 'ff01', bytes);
         this.ingestReport(bytes);
       } else if (u.includes('ff03')) {
+        this.recordWire('rx', 'ff03', bytes);
         if (bytes[0] === 0x01) {
           this.credit += bytes[1] || 0;
           this.wakeWaiters();
@@ -569,7 +721,12 @@ export class WebBleTransport {
     ]);
   }
 
-  private async writeBytes(data: Uint8Array, useCredit = false): Promise<void> {
+  private async writeBytes(data: Uint8Array, useCredit = false, wireNote?: string): Promise<void> {
+    if (useCredit && data.length > 64) {
+      this.recordWire('tx', 'ff02', data.subarray(0, 16), wireNote ?? `Raster payload (${data.length.toLocaleString()} B, header shown)`);
+    } else if (data.length > 0) {
+      this.recordWire('tx', 'ff02', data, wireNote);
+    }
     const size = Math.max(1, Math.min(this.mtu - 3, CHUNK_MAX));
     for (let i = 0; i < data.length; i += size) {
       if (this.discarded) throw new Error('Printer is discarding data (FF 10) — aborting.');
@@ -813,6 +970,59 @@ export class WebBleTransport {
       }
       this.printing = false;
       this.feedAbort = false;
+    }
+  }
+
+  /**
+   * Send arbitrary raw bytes from the interactive terminal.
+   * When `envelope` is true, wraps the payload in the Fichero BLE handshake:
+   *   00×12 (150ms) -> 10 FF FE 01 (150ms) -> payload -> (120ms) -> 10 FF FE 45
+   */
+  async sendRawBytes(
+    payload: Uint8Array,
+    options?: { envelope?: boolean; note?: string; waitReplyMs?: number }
+  ): Promise<{ ok: boolean; error: string }> {
+    if (!this.isConnected()) {
+      return { ok: false, error: WEB_BLE_ERROR.NOT_CONNECTED };
+    }
+    if (this.printing) {
+      return { ok: false, error: 'Printer is busy with another operation.' };
+    }
+    const envelope = Boolean(options?.envelope);
+    this.printing = true;
+    this.discarded = false;
+    this.replyBuf = [];
+    let sessionOpened = false;
+    try {
+      if (envelope) {
+        this.credit = 0;
+        await this.writeBytes(new Uint8Array(12), false, 'Envelope wakeup (00 × 12)');
+        await new Promise((r) => setTimeout(r, 150));
+        await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x01]), false, 'Envelope enable');
+        await new Promise((r) => setTimeout(r, 150));
+        sessionOpened = true;
+      }
+      await this.writeBytes(payload, false, options?.note);
+      if (options?.waitReplyMs && options.waitReplyMs > 0 && !envelope) {
+        const deadline = Date.now() + options.waitReplyMs;
+        while (Date.now() < deadline && this.replyBuf.length === 0) {
+          await new Promise((r) => setTimeout(r, 40));
+        }
+      }
+      return { ok: !this.discarded, error: this.discarded ? 'Printer responded FF 10 (discarding data).' : '' };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      if (sessionOpened) {
+        try {
+          await new Promise((r) => setTimeout(r, 120));
+          await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x45]), false, 'Envelope stop');
+          await this.waitAck(2000);
+        } catch {
+          // ignore close errors on disconnect
+        }
+      }
+      this.printing = false;
     }
   }
 

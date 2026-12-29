@@ -359,11 +359,11 @@ export function useCliRunner({
           appendLog('info', 'scene', `Added ${kind} ${id}`, el.data);
           return;
         }
-        if (['counter', 'markdown', 'svg', 'line', 'rect', 'ellipse'].includes(kind)) {
-          handleAddElement(kind as 'counter' | 'markdown' | 'svg' | 'line' | 'rect' | 'ellipse');
+        if (['counter', 'markdown', 'svg', 'ruler', 'line', 'rect', 'ellipse'].includes(kind)) {
+          handleAddElement(kind as 'counter' | 'markdown' | 'svg' | 'ruler' | 'line' | 'rect' | 'ellipse');
           return;
         }
-        appendLog('error', 'cli', `Unknown element kind: ${kind}. Try: text, counter, qr, barcode, markdown, svg, line, rect, ellipse`);
+        appendLog('error', 'cli', `Unknown element kind: ${kind}. Try: text, counter, qr, barcode, markdown, svg, ruler, line, rect, ellipse`);
         return;
       }
       if (cmd === 'del' || cmd === 'rm' || cmd === 'delete') {

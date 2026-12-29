@@ -290,6 +290,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   const handleFitWidth = () => {
+    if (el.type === 'ruler') {
+      onChangeElement(
+        el.id,
+        { x: 0, w: scene.label.w, matchMediaWidth: true },
+        true,
+        'Match sheet width'
+      );
+      return;
+    }
     onChangeElement(
       el.id,
       {

@@ -7,6 +7,7 @@ import type {
   ImageToolTab,
   LabelScene,
   MarkdownElement,
+  RulerElement,
   SceneElement,
   ServerAssetRecord,
   ShapeElement,
@@ -19,6 +20,7 @@ import { SectionAccordion } from './InspectorPrimitives';
 import { TextCounterEditor } from './editors/TextCounterEditor';
 import { BarcodeEditor } from './editors/BarcodeEditor';
 import { ShapeEditor } from './editors/ShapeEditor';
+import { RulerEditor } from './editors/RulerEditor';
 import { ImageEditor } from './editors/ImageEditor';
 
 export interface ContentDataSectionProps {
@@ -96,6 +98,14 @@ export const ContentDataSection: React.FC<ContentDataSectionProps> = ({
 
     {el.type === 'shape' && (
       <ShapeEditor el={el as ShapeElement} onChangeElement={onChangeElement} />
+    )}
+
+    {el.type === 'ruler' && (
+      <RulerEditor
+        el={el as RulerElement}
+        labelWidthMm={scene.label.w}
+        onChangeElement={onChangeElement}
+      />
     )}
 
     {el.type === 'markdown' && (

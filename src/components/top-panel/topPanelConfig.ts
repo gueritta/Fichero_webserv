@@ -1,10 +1,11 @@
 import type { StudioLogEntry } from '../../utils/studioLog';
 
-export type TerminalSubTab = 'console' | 'cli' | 'hex';
+export type TerminalSubTab = 'console' | 'wire' | 'cli' | 'hex';
 export type LogFilter = 'all' | 'warn' | 'error';
 
 export const TERMINAL_SUB_TABS: readonly { id: TerminalSubTab; label: string }[] = [
   { id: 'console', label: 'Log' },
+  { id: 'wire', label: 'BT Wire' },
   { id: 'cli', label: 'CLI' },
   { id: 'hex', label: 'Hex' },
 ];

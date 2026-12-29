@@ -173,7 +173,20 @@ export function useHistoryStack({
   const handleUpdateScene = useCallback(
     (patch: Partial<LabelScene>, historyLabel?: string) => {
       setScene((prev) => {
-        const next = { ...prev, ...patch };
+        let nextElements = patch.elements ?? prev.elements;
+        if (patch.label && patch.label.w !== prev.label.w) {
+          const newW = patch.label.w;
+          let changed = false;
+          const synced = nextElements.map((el) => {
+            if (el.type === 'ruler' && el.matchMediaWidth && (el.w !== newW || el.x !== 0)) {
+              changed = true;
+              return { ...el, x: 0, w: newW };
+            }
+            return el;
+          });
+          if (changed) nextElements = synced;
+        }
+        const next = { ...prev, ...patch, elements: nextElements };
         if (historyLabel) pushHistory(next, historyLabel);
         return next;
       });

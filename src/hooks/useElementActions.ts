@@ -5,12 +5,14 @@ import type {
   LabelScene,
   MarkdownElement,
   RollTrackerState,
+  RulerElement,
   SceneElement,
   SheetPreset,
   Snippet,
   SvgElement,
 } from '../types/studio';
 import { computeTrimmedHeightMm } from '../engine/thermalEngine';
+import { computeRecommendedRulerHeightMm } from '../engine/thermal/rulerRenderer';
 import {
   clamp,
   getClipboardElementCount,
@@ -43,7 +45,8 @@ export type AddElementKind =
   | 'rect'
   | 'ellipse'
   | 'markdown'
-  | 'svg';
+  | 'svg'
+  | 'ruler';
 
 export interface UseElementActionsParams {
   scene: LabelScene;
@@ -217,6 +220,26 @@ export function useElementActions({
           threshold: 128,
           dither: 'inherit',
         } as SvgElement;
+      } else if (kind === 'ruler') {
+        const defaultUnits: RulerElement['units'] = ['cm', 'inch'];
+        el = {
+          id,
+          type: 'ruler',
+          x: 0,
+          y: 2,
+          w: scene.label.w,
+          h: computeRecommendedRulerHeightMm(defaultUnits.length, true),
+          units: defaultUnits,
+          dpi: 203,
+          showDpiLegend: true,
+          showUnitLabels: true,
+          showNumbers: true,
+          showBaseline: true,
+          startOffsetMm: 0,
+          tickSide: 'both',
+          strokeWidthMm: 0.25,
+          matchMediaWidth: true,
+        } as RulerElement;
       } else if (kind === 'line') {
         el = {
           id,
@@ -363,6 +386,8 @@ export function useElementActions({
           ? `Counter ${el.template.slice(0, 14)}`
           : el.type === 'barcode'
           ? `${el.format.toUpperCase()} ${el.data.slice(0, 12)}`
+          : el.type === 'ruler'
+          ? `Ruler (${el.units.join('·')})`
           : `${el.type} block`;
       const snip: Snippet = {
         id: uid('snip'),

@@ -676,9 +676,14 @@ export const LabelStage: React.FC<LabelStageProps> = ({
       const boxW = (obj.width || 1) * sx;
       const boxH = (obj.height || 1) * sy;
       const sc = sceneRef.current;
-      const nx = round1(clamp(((obj.left || 0) - boxW / 2) / s, 0, sc.label.w - 1));
+      const isRuler = el.type === 'ruler';
+      const nx = isRuler
+        ? round1(clamp(((obj.left || 0) - boxW / 2) / s, -2000, sc.label.w - 1))
+        : round1(clamp(((obj.left || 0) - boxW / 2) / s, 0, sc.label.w - 1));
       const ny = round1(clamp(((obj.top || 0) - boxH / 2) / s, 0, sc.label.h - 1));
-      const nw = round1(clamp(boxW / s, 2, sc.label.w));
+      const nw = isRuler
+        ? round1(clamp(boxW / s, 5, 2000))
+        : round1(clamp(boxW / s, 2, sc.label.w));
       const nh = round1(clamp(boxH / s, 0.5, sc.label.h));
       const angle = round1((((obj.angle || 0) % 360) + 360) % 360);
 
@@ -707,6 +712,15 @@ export const LabelStage: React.FC<LabelStageProps> = ({
           { x: nx, y: ny, w: nw, angle },
           true,
           'Move line'
+        );
+      } else if (el.type === 'ruler') {
+        const stayedDynamic =
+          el.matchMediaWidth && Math.abs(nw - sc.label.w) < 0.2 && Math.abs(nx) < 0.2;
+        cbRef.current.onChangeElement(
+          el.id,
+          { x: nx, y: ny, w: nw, h: nh, angle, matchMediaWidth: stayedDynamic },
+          true,
+          'Transform ruler'
         );
       } else {
         cbRef.current.onChangeElement(

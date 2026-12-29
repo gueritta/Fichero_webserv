@@ -45,7 +45,15 @@ export const ElementActionHeader: React.FC<ElementActionHeaderProps> = ({
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
         <h2 className="text-[13px] font-semibold text-[#eceef2] capitalize truncate">
-          {el.type === 'counter' ? 'Smart Counter' : el.type === 'svg' ? 'Vector SVG' : el.type}
+          {el.type === 'counter'
+            ? 'Smart Counter'
+            : el.type === 'svg'
+              ? 'Vector SVG'
+              : el.type === 'ruler'
+                ? el.matchMediaWidth
+                  ? 'Ruler · Dynamic'
+                  : 'Ruler'
+                : el.type}
         </h2>
         <p className="text-[10px] font-mono tabular-nums text-[#7f8796]">
           {el.x}, {el.y} mm · {el.w} mm ({Math.round(el.w * DOTS_PER_MM)} dots)
