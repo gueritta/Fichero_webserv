@@ -1,8 +1,9 @@
 import type { ElementDecoration, MarkdownStyleConfig, StyleTargetKey } from '../markdown/types';
 
 export const MAX_WIDTH_MM = 210;
-export const MAX_WIDTH_DOTS = 1648;
-export const DOTS_PER_MM = MAX_WIDTH_DOTS / MAX_WIDTH_MM; // ~7.85 dots/mm
+export const NATIVE_PRINTER_DPI = 203;
+export const DOTS_PER_MM = NATIVE_PRINTER_DPI / 25.4; // ~7.9921 dots/mm (203 DPI)
+export const MAX_WIDTH_DOTS = Math.round(MAX_WIDTH_MM * DOTS_PER_MM); // 1678 dots @ 203 DPI
 export const SCREEN_PX_PER_MM = 6;
 export const MM_TO_PT = 72 / 25.4; // ~2.8346 pt/mm
 

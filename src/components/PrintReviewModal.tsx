@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
+import { DOTS_PER_MM, MAX_WIDTH_MM, type CounterElement, type DitherMode, type LabelScene, type PrinterStatus, type PrintJob, type RollTrackerState, type SheetPreset } from '../types/studio';
 import type { HeadWidths } from '../utils/printerClient';
 import { makeThumbnailDataUrl } from '../engine/thermalEngine';
 import type {
@@ -179,25 +179,25 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     handleDeletePreset,
   } = usePrintPresets({ open, onApplySettings: applyPresetSettings, onToast });
 
-  const outputPixelInfo = useMemo(
+  const nativePrintInfo = useMemo(
     () =>
       computeExportPixelInfo(
         splitEnabled ? splitPlan.pageWidthMm : scene.label.w,
         splitEnabled ? splitPlan.stripHeightMm : scene.label.h,
-        exportDpi
+        Math.round(DOTS_PER_MM * 25.4)
       ),
-    [splitEnabled, splitPlan.pageWidthMm, splitPlan.stripHeightMm, scene.label.w, scene.label.h, exportDpi]
+    [splitEnabled, splitPlan.pageWidthMm, splitPlan.stripHeightMm, scene.label.w, scene.label.h]
   );
 
   const headerDims = useMemo(() => {
-    const wBytes = Math.ceil(outputPixelInfo.widthPx / 8);
+    const wBytes = Math.ceil(nativePrintInfo.widthPx / 8);
     return {
-      w: outputPixelInfo.widthPx,
-      h: outputPixelInfo.heightPx,
+      w: nativePrintInfo.widthPx,
+      h: nativePrintInfo.heightPx,
       wBytes,
-      gsBytes: 8 + wBytes * outputPixelInfo.heightPx,
+      gsBytes: 8 + wBytes * nativePrintInfo.heightPx,
     };
-  }, [outputPixelInfo]);
+  }, [nativePrintInfo]);
 
   if (!open) return null;
 
@@ -219,6 +219,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
       dims,
       hasCounter: Boolean(counterEl),
       exportDpi,
+      maxHeadWidthDots: headWidths?.default,
       onLogJob,
       onDispatchStart: onLogJob,
       onUpdateJobStatus,

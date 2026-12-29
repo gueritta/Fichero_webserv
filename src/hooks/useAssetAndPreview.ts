@@ -130,6 +130,20 @@ export function useAssetAndPreview({
     }
   }, []);
 
+  // Exclude purely visual `scene.bleed` guide overlay so toggling it never forces a full raster re-render.
+  const renderSceneInput = useMemo<LabelScene>(
+    () => ({
+      label: scene.label,
+      bleed: false,
+      dither: scene.dither,
+      density: scene.density,
+      speed: scene.speed,
+      nup: scene.nup,
+      elements: scene.elements,
+    }),
+    [scene.label, scene.dither, scene.density, scene.speed, scene.nup, scene.elements]
+  );
+
   // FR-16 Two-tier progressive 1-bit preview pipeline driven by workspace previewQuality:
   // 1) Fast throttled live draft for responsiveness while dragging curves/sliders
   // 2) Settled render (up to 24 MP / 8192 px cap) + telemetry/thumbnail/server validation
@@ -140,8 +154,8 @@ export function useAssetAndPreview({
     const preset =
       PREVIEW_QUALITY_PRESETS.find((p) => p.id === previewQuality) ?? PREVIEW_QUALITY_PRESETS[1];
     const clampScale = (desiredScale: number, maxPx: number, maxSide: number) => {
-      const rawW = scene.label.w * DOTS_PER_MM * desiredScale;
-      const rawH = scene.label.h * DOTS_PER_MM * desiredScale;
+      const rawW = renderSceneInput.label.w * DOTS_PER_MM * desiredScale;
+      const rawH = renderSceneInput.label.h * DOTS_PER_MM * desiredScale;
       let s = 1;
       if (rawW > maxSide) s = Math.min(s, maxSide / rawW);
       if (rawH > maxSide) s = Math.min(s, maxSide / rawH);
@@ -163,7 +177,7 @@ export function useAssetAndPreview({
       previewDraftLastRunRef.current = performance.now();
       const seq = ++previewSeqRef.current;
       try {
-        const draftRes = await renderScene(scene, {
+        const draftRes = await renderScene(renderSceneInput, {
           scaleFactor: draftScale,
           copyIndex: 0,
           serialNumber,
@@ -186,7 +200,7 @@ export function useAssetAndPreview({
       const seq = ++previewSeqRef.current;
 
       // Validate/resolve asset references on server in parallel
-      requestServerPreview(scene, seq, controller.signal)
+      requestServerPreview(renderSceneInput, seq, controller.signal)
         .then((srv) => {
           if (seq !== previewSeqRef.current) return;
           if (Array.isArray(srv.missingAssets)) {
@@ -210,7 +224,7 @@ export function useAssetAndPreview({
 
       const t0 = performance.now();
       try {
-        const res = await renderScene(scene, {
+        const res = await renderScene(renderSceneInput, {
           scaleFactor: settledScale,
           copyIndex: 0,
           serialNumber,
@@ -226,18 +240,18 @@ export function useAssetAndPreview({
         const gsEst = encodeGsV0(res.canvas);
         setPacketTelemetry({
           ts: Date.now(),
-          label: `${scene.label.w}×${scene.label.h} mm (${preset.label} ${settledScale.toFixed(1)}×)`,
+          label: `${renderSceneInput.label.w}×${renderSceneInput.label.h} mm (${preset.label} ${settledScale.toFixed(1)}×)`,
           widthDots: res.widthDots,
           heightDots: res.heightDots,
           wBytes,
           totalBytes: Math.round((res.widthDots * res.heightDots) / 8),
           durationMs,
           inkCoveragePct: estimateInkCoveragePct(res.canvas),
-          density: scene.density,
-          speed: scene.speed,
+          density: renderSceneInput.density,
+          speed: renderSceneInput.speed,
           commands: [
-            { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(scene.density) },
-            { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(scene.speed) },
+            { name: 'Density (10 FF 10 00 d)', hex: buildDensityPacketHex(renderSceneInput.density) },
+            { name: 'Speed (10 FF 40 00 s)', hex: buildSpeedPacketHex(renderSceneInput.speed) },
             { name: 'GS v 0 header (full-res)', hex: buildGsV0HeaderHex(wBytes, res.heightDots) },
           ],
           rasterHexHead: formatHex(gsEst.bytes, 48),
@@ -266,7 +280,7 @@ export function useAssetAndPreview({
       if (previewDraftTimerRef.current) window.clearTimeout(previewDraftTimerRef.current);
     };
   }, [
-    scene,
+    renderSceneInput,
     selectedId,
     serialNumber,
     previewQuality,

@@ -128,6 +128,7 @@ export class WebBleTransport {
   private notify3: AnyBluetooth = null;
 
   private credit = 0;
+  private creditStarvation = 0;
   private mtu: number = MTU_DEFAULT;
   private replyBuf: number[] = [];
   private waiters: Array<() => void> = [];
@@ -514,6 +515,7 @@ export class WebBleTransport {
         this.recordWire('rx', 'ff03', b);
         if (b[0] === 0x01) {
           this.credit += b[1] || 0;
+          this.creditStarvation = 0;
           this.wakeWaiters();
         } else if (b[0] === 0x02 && b.length >= 3) {
           this.mtu = b[1] | (b[2] << 8);
@@ -641,6 +643,7 @@ export class WebBleTransport {
         this.recordWire('rx', 'ff03', bytes);
         if (bytes[0] === 0x01) {
           this.credit += bytes[1] || 0;
+          this.creditStarvation = 0;
           this.wakeWaiters();
         } else if (bytes[0] === 0x02 && bytes.length >= 3) {
           this.mtu = bytes[1] | (bytes[2] << 8);
@@ -650,12 +653,28 @@ export class WebBleTransport {
     };
   }
 
-  private nativeWrite(part: Uint8Array): void {
+  private nativeWrite(part: Uint8Array): { ok: boolean; error?: string } {
     const n = this.native();
-    if (!n) return;
+    if (!n) return { ok: false, error: 'Android BLE bridge unavailable.' };
+    if (typeof n.isConnected === 'function' && !n.isConnected()) {
+      return { ok: false, error: 'BLE printer disconnected.' };
+    }
     let hex = '';
     for (const b of part) hex += b.toString(16).padStart(2, '0');
-    n.write(hex);
+    try {
+      const ok = n.write(hex);
+      if (ok === false) {
+        const err = typeof n.error === 'function' ? String(n.error() || '') : '';
+        return { ok: false, error: err || 'Native BLE write rejected.' };
+      }
+      const err = typeof n.error === 'function' ? String(n.error() || '') : '';
+      if (err && /write failed|link lost/i.test(err)) {
+        return { ok: false, error: err };
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   async disconnect(): Promise<void> {
@@ -690,25 +709,29 @@ export class WebBleTransport {
     for (const fn of ws) fn();
   }
 
-  private async waitCredit(timeoutMs = 3000): Promise<void> {
+  private async waitCredit(timeoutMs = 3000): Promise<boolean> {
     if (this.credit > 0) {
       this.credit--;
-      return;
+      return true;
     }
-    await new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       let done = false;
       const t = setTimeout(() => {
         if (!done) {
           done = true;
-          resolve();
+          resolve(false);
         }
       }, timeoutMs);
       this.waiters.push(() => {
         if (done) return;
         done = true;
         clearTimeout(t);
-        if (this.credit > 0) this.credit--;
-        resolve();
+        if (this.credit > 0) {
+          this.credit--;
+          resolve(true);
+        } else {
+          resolve(false);
+        }
       });
     });
   }
@@ -730,9 +753,22 @@ export class WebBleTransport {
     const size = Math.max(1, Math.min(this.mtu - 3, CHUNK_MAX));
     for (let i = 0; i < data.length; i += size) {
       if (this.discarded) throw new Error('Printer is discarding data (FF 10) — aborting.');
-      if (useCredit) await this.waitCredit();
+      if (useCredit) {
+        const gotCredit = await this.waitCredit();
+        if (gotCredit) {
+          this.creditStarvation = 0;
+        } else {
+          this.creditStarvation++;
+          if (this.creditStarvation >= 5) {
+            throw new Error(
+              'No flow-control credit from printer (5×3 s timeout) — check FF03 notifications or reconnect.'
+            );
+          }
+        }
+      }
       if (this.native() && !(typeof navigator !== 'undefined' && 'bluetooth' in navigator)) {
-        this.nativeWrite(data.subarray(i, i + size));
+        const wr = this.nativeWrite(data.subarray(i, i + size));
+        if (!wr.ok) throw new Error(wr.error || 'Native BLE write failed.');
       } else {
         await this.writePart(data.subarray(i, i + size));
       }
@@ -833,6 +869,7 @@ export class WebBleTransport {
           // `01 03` while the raster drains). Carrying that into the next job lets the
           // whole raster fire with no pacing — reset the bookkeeping per job (bridge.py).
           this.credit = 0;
+          this.creditStarvation = 0;
           await this.writeBytes(new Uint8Array(12));            // wakeup
           await new Promise((r) => setTimeout(r, 150));
           await this.writeBytes(new Uint8Array([0x10, 0xff, 0xfe, 0x01])); // enable

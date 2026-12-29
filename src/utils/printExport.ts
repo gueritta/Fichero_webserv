@@ -1,5 +1,12 @@
 import JSZip from 'jszip';
-import type { DitherMode, LabelScene, PrinterStatus, PrintJob } from '../types/studio';
+import {
+  DOTS_PER_MM,
+  MAX_WIDTH_DOTS,
+  type DitherMode,
+  type LabelScene,
+  type PrinterStatus,
+  type PrintJob,
+} from '../types/studio';
 import {
   canvasToBlob,
   encodeGsV0,
@@ -67,6 +74,7 @@ export interface PrintExportContext {
   dims: { w: number; h: number; gsBytes: number; wBytes: number };
   hasCounter: boolean;
   exportDpi?: number;
+  maxHeadWidthDots?: number;
   onLogJob: (job: PrintJobLogPayload) => PrintJob | void;
   onDispatchStart?: (job: PrintJobLogPayload) => PrintJob | void;
   onUpdateJobStatus?: (
@@ -435,13 +443,19 @@ export async function sendPrintToBridgeOrQueue(
     nativeCanvas,
     dims,
     hasCounter,
-    exportDpi = PDF_EXPORT_DPI,
+    maxHeadWidthDots,
     onLogJob,
     onDispatchStart,
     onUpdateJobStatus,
     onLog,
     onToast,
   } = ctx;
+
+  // Direct thermal hardware always prints at native 203 DPI (1:1 physical scale).
+  // exportDpi only controls file exports (PDF / PNG / GS v 0).
+  const nativeDpi = Math.round(DOTS_PER_MM * 25.4);
+  const headLimitDots =
+    maxHeadWidthDots && maxHeadWidthDots > 0 ? Math.round(maxHeadWidthDots) : MAX_WIDTH_DOTS;
 
   const thumbUrl = makeThumbnailDataUrl(nativeCanvas);
   const transportKind = printerClient.getTransportKind();
@@ -461,7 +475,7 @@ export async function sendPrintToBridgeOrQueue(
     const estRes = computeExportPixelInfo(
       splitEnabled ? splitPlan.pageWidthMm : scene.label.w,
       splitEnabled ? splitPlan.stripHeightMm : scene.label.h,
-      exportDpi
+      nativeDpi
     );
     const estWBytes = Math.ceil(estRes.widthPx / 8);
     onLogJob({
@@ -489,14 +503,14 @@ export async function sendPrintToBridgeOrQueue(
   let pages: Array<[string, number, number]>;
   let sentW = dims.w;
   let sentH = dims.h;
-  let sentDpi = exportDpi;
+  let sentDpi = nativeDpi;
   if (splitEnabled && splitStrips.length > 0) {
     pages = [];
     for (let c = 0; c < copies; c++) {
       const rendered = await renderSplitStrips(scene, splitPlan, {
         copyIndex: hasCounter ? c : previewCopyIdx,
         serialNumber: printer.serial,
-        targetDpi: exportDpi,
+        targetDpi: nativeDpi,
         skipContactSheet: true,
       });
       sentDpi = rendered.effectiveDpi;
@@ -509,12 +523,10 @@ export async function sendPrintToBridgeOrQueue(
       }
     }
   } else if (hasCounter && copies > 1) {
-    const printRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
-    sentDpi = printRes.effectiveDpi;
     pages = [];
     for (let i = 0; i < copies; i++) {
       const res = await renderScene(scene, {
-        scaleFactor: printRes.scaleFactor,
+        scaleFactor: 1,
         copyIndex: i,
         serialNumber: printer.serial,
         skipInkLayer: true,
@@ -526,10 +538,8 @@ export async function sendPrintToBridgeOrQueue(
       pages.push(encodeRasterPage(res.canvas));
     }
   } else {
-    const printRes = computePdfScaleFactor(scene.label.w, scene.label.h, exportDpi);
-    sentDpi = printRes.effectiveDpi;
     const res = await renderScene(scene, {
-      scaleFactor: printRes.scaleFactor,
+      scaleFactor: 1,
       copyIndex: previewCopyIdx,
       serialNumber: printer.serial,
       skipInkLayer: true,
@@ -538,6 +548,12 @@ export async function sendPrintToBridgeOrQueue(
     sentH = res.canvas.height;
     const page = encodeRasterPage(res.canvas);
     pages = Array.from({ length: copies }, () => page);
+  }
+
+  if (sentW > headLimitDots) {
+    throw new Error(
+      `Label width (${sentW} dots) exceeds printer head width (${headLimitDots} dots). Reduce label width or enable Split Print.`
+    );
   }
 
   const sentWBytes = Math.ceil(sentW / 8);
@@ -580,8 +596,9 @@ export async function sendPrintToBridgeOrQueue(
 
   onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s) @ ${sentDpi} DPI`);
   if (activeJob && onUpdateJobStatus) {
-    onUpdateJobStatus(activeJob.id, 'printing', {
-      note: `Printing via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
+    onUpdateJobStatus(activeJob.id, 'sent', {
+      finishedAt: Date.now(),
+      note: `Sent via ${transportKind} (${sentW}×${sentH} dots · ${sentDpi} DPI · D${scene.density})`,
       widthDots: sentW,
       heightDots: sentH,
       dpi: sentDpi,

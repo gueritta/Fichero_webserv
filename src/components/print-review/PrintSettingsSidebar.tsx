@@ -116,6 +116,8 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
 
   const targetWMm = splitEnabled ? splitPlan.pageWidthMm : scene.label.w;
   const targetHMm = splitEnabled ? splitPlan.stripHeightMm : scene.label.h;
+  const nativeDpi = Math.round(DOTS_PER_MM * 25.4);
+  const nativePrintInfo = computeExportPixelInfo(targetWMm, targetHMm, nativeDpi);
   const exportInfo = computeExportPixelInfo(targetWMm, targetHMm, exportDpi);
 
   const layoutBadge = splitEnabled && scene.nup.enabled
@@ -418,7 +420,7 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
 
         <div className="pt-2 border-t border-[#262932] space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#98a0ae]">Printer / Output DPI</span>
+            <span className="text-[#98a0ae]">Export DPI (PDF / PNG / GS v 0)</span>
             <span className="font-mono tabular-nums text-[#eceef2]">
               {exportInfo.effectiveDpi} DPI
             </span>
@@ -458,9 +460,15 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
           </label>
           <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[#7f8796]">
             <span>
-              {exportInfo.widthPx}×{exportInfo.heightPx} dots{splitEnabled ? '/strip' : ''} · {Math.ceil(exportInfo.widthPx / 8)} B/row
+              Export: {exportInfo.widthPx}×{exportInfo.heightPx} px{splitEnabled ? '/strip' : ''} · {Math.ceil(exportInfo.widthPx / 8)} B/row
             </span>
             <span>{exportInfo.megapixels.toFixed(1)} MP</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[#98a0ae]">
+            <span>
+              Direct print: {nativePrintInfo.widthPx}×{nativePrintInfo.heightPx} dots{splitEnabled ? '/strip' : ''}
+            </span>
+            <span>{nativeDpi} DPI</span>
           </div>
           {exportInfo.downscaled && (
             <p className="text-[10px] text-amber-400">
@@ -468,7 +476,7 @@ export const PrintSettingsSidebar: React.FC<PrintSettingsSidebarProps> = ({
             </p>
           )}
           <p className="text-[9.5px] text-[#7f8796] leading-snug">
-            Used for direct thermal print, GS v 0, PDF, and PNG/ZIP outputs. Match your device head DPI when sending directly to hardware.
+            Controls PDF, PNG/ZIP, and GS v 0 file exports only. Direct thermal print always uses native {nativeDpi} DPI (1:1 physical scale).
           </p>
         </div>
       </FoldableSection>

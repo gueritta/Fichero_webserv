@@ -293,11 +293,13 @@ export function useElementActions({
     (id: string, offsetMm = { dx: 1.5, dy: 2 }) => {
       const src = scene.elements.find((e) => e.id === id);
       if (!src) return;
+      const minX = src.type === 'ruler' ? -src.w + 2 : 0;
+      const minY = src.type === 'ruler' ? -(src.h ?? 8) + 2 : 0;
       const clone: SceneElement = {
         ...JSON.parse(JSON.stringify(src)),
         id: uid(src.type),
-        x: round1(clamp(src.x + offsetMm.dx, 0, scene.label.w - 2)),
-        y: round1(clamp(src.y + offsetMm.dy, 0, scene.label.h - 2)),
+        x: round1(clamp(src.x + offsetMm.dx, minX, scene.label.w - 2)),
+        y: round1(clamp(src.y + offsetMm.dy, minY, scene.label.h - 2)),
       };
       setScene((prev) => {
         const next = { ...prev, elements: [...prev.elements, clone] };
@@ -313,11 +315,13 @@ export function useElementActions({
     (id: string, x: number, y: number) => {
       const src = scene.elements.find((e) => e.id === id);
       if (!src) return;
+      const minX = src.type === 'ruler' ? -src.w + 2 : 0;
+      const minY = src.type === 'ruler' ? -(src.h ?? 8) + 2 : 0;
       const clone: SceneElement = {
         ...JSON.parse(JSON.stringify(src)),
         id: uid(src.type),
-        x: round1(clamp(x, 0, scene.label.w - 2)),
-        y: round1(clamp(y, 0, scene.label.h - 2)),
+        x: round1(clamp(x, minX, scene.label.w - 2)),
+        y: round1(clamp(y, minY, scene.label.h - 2)),
       };
       setScene((prev) => {
         const next = { ...prev, elements: [...prev.elements, clone] };
@@ -408,12 +412,16 @@ export function useElementActions({
 
   const handleInsertSnippet = useCallback(
     (snippet: Snippet) => {
-      const inserted = snippet.elements.map((el) => ({
-        ...JSON.parse(JSON.stringify(el)),
-        id: uid(el.type),
-        x: round1(clamp(el.x + 1, 0, scene.label.w - 4)),
-        y: round1(clamp(el.y + 1, 0, scene.label.h - 4)),
-      })) as SceneElement[];
+      const inserted = snippet.elements.map((el) => {
+        const minX = el.type === 'ruler' ? -el.w + 2 : 0;
+        const minY = el.type === 'ruler' ? -(el.h ?? 8) + 2 : 0;
+        return {
+          ...JSON.parse(JSON.stringify(el)),
+          id: uid(el.type),
+          x: round1(clamp(el.x + 1, minX, scene.label.w - 4)),
+          y: round1(clamp(el.y + 1, minY, scene.label.h - 4)),
+        };
+      }) as SceneElement[];
       setScene((prev) => {
         const next = { ...prev, elements: [...prev.elements, ...inserted] };
         pushHistory(next, `Insert "${snippet.name}"`);
@@ -451,12 +459,16 @@ export function useElementActions({
       showToast('Clipboard empty');
       return;
     }
-    const clones = pasted.map((el) => ({
-      ...JSON.parse(JSON.stringify(el)),
-      id: uid(el.type),
-      x: round1(clamp((el.x || 2) + 1, 0, scene.label.w - 2)),
-      y: round1(clamp((el.y || 2) + 1, 0, scene.label.h - 2)),
-    })) as SceneElement[];
+    const clones = pasted.map((el) => {
+      const minX = el.type === 'ruler' ? -el.w + 2 : 0;
+      const minY = el.type === 'ruler' ? -(el.h ?? 8) + 2 : 0;
+      return {
+        ...JSON.parse(JSON.stringify(el)),
+        id: uid(el.type),
+        x: round1(clamp((el.x ?? 2) + 1, minX, scene.label.w - 2)),
+        y: round1(clamp((el.y ?? 2) + 1, minY, scene.label.h - 2)),
+      };
+    }) as SceneElement[];
     setScene((prev) => {
       const next = { ...prev, elements: [...prev.elements, ...clones] };
       pushHistory(next, 'Paste elements');

@@ -146,11 +146,13 @@ export function useStudioShortcuts({
         e.preventDefault();
         const el = scene.elements.find((x) => x.id === selectedId);
         if (!el) return;
+        const minX = el.type === 'ruler' ? -el.w + 2 : 0;
+        const minY = el.type === 'ruler' ? -(el.h ?? 8) + 2 : 0;
         handleChangeElement(
           selectedId,
           {
-            x: round1(clamp(el.x + delta[0], 0, scene.label.w)),
-            y: round1(clamp(el.y + delta[1], 0, scene.label.h)),
+            x: round1(clamp(el.x + delta[0], minX, scene.label.w)),
+            y: round1(clamp(el.y + delta[1], minY, scene.label.h)),
           },
           true,
           'Nudge'

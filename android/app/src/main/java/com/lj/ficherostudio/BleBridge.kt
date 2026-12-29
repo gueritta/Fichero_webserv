@@ -68,6 +68,9 @@ class BleBridge(private val ctx: Context) {
     private var notifFf01 = 0
     private var notifFf03 = 0
     private var mtuSeen = -1
+    private var attMtu = -1
+    @Volatile private var pendingRetry: ByteArray? = null
+    private var writeRetries = 0
 
     @JavascriptInterface
     fun diag(): String = JSONObject()
@@ -77,6 +80,7 @@ class BleBridge(private val ctx: Context) {
         .put("n01", notifFf01)
         .put("n03", notifFf03)
         .put("mtu", mtuSeen)
+        .put("attMtu", attMtu)
         .put("err", lastError ?: "")
         .put("dev", pickedName ?: "")
         .toString()
@@ -257,6 +261,9 @@ class BleBridge(private val ctx: Context) {
         notifFf01 = 0
         notifFf03 = 0
         mtuSeen = -1
+        attMtu = -1
+        pendingRetry = null
+        writeRetries = 0
         writing = false
         ready = false
         connected = false
@@ -277,6 +284,8 @@ class BleBridge(private val ctx: Context) {
         descQueue.clear()
         descIndex = 0
         descCount = 0
+        pendingRetry = null
+        writeRetries = 0
         writing = false
         val auto = attempt >= 2
         Log.i(TAG, "connectGatt transport=LE autoConnect=$auto attempt=$attempt")
@@ -335,6 +344,8 @@ class BleBridge(private val ctx: Context) {
     fun disconnect() {
         connected = false; ready = false
         writing = false
+        pendingRetry = null
+        writeRetries = 0
         queue.clear()
         stopScan()
         try { gatt?.disconnect(); gatt?.close() } catch (_: Exception) {}
@@ -347,21 +358,39 @@ class BleBridge(private val ctx: Context) {
         if (writing) return
         val g = gatt ?: return
         val c = writeChar ?: return
-        val next = queue.poll() ?: return
+        val next = pendingRetry ?: queue.poll() ?: return
         writing = true
         try {
             c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             c.value = next
             val ok = g.writeCharacteristic(c)
-            if (!ok) { writing = false; return }
+            if (!ok) {
+                if (writeRetries < 3) {
+                    writeRetries++
+                    pendingRetry = next
+                    writing = false
+                    main.postDelayed({ pump() }, 25L)
+                } else {
+                    writeRetries = 0
+                    pendingRetry = null
+                    writing = false
+                    lastError = "BLE write failed (characteristic busy or link lost)."
+                }
+                return
+            }
+            writeRetries = 0
+            pendingRetry = null
             main.postDelayed({
                 if (writing) {
                     writing = false
                     pump()
                 }
             }, 20L)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            writeRetries = 0
+            pendingRetry = null
             writing = false
+            lastError = e.message ?: "BLE write failed"
         }
     }
 
@@ -387,6 +416,9 @@ class BleBridge(private val ctx: Context) {
                 }
             } else {
                 connected = false; ready = false
+                pendingRetry = null
+                writeRetries = 0
+                writing = false
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     lastError = "connect status $status"
                     Log.i(TAG, "connect failed status $status (state $newState)")
@@ -440,24 +472,43 @@ class BleBridge(private val ctx: Context) {
             }
         }
 
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            Log.i(TAG, "onMtuChanged mtu=$mtu status=$status")
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                attMtu = mtu
+            }
+        }
+
+        // Android 13+ (API 33+) notification callback
         @SuppressLint("NewApi")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            val u = c.uuid.toString().lowercase()
-            // The full UUID ends in `34fb`; match the embedded short form (ff01/ff03).
-            if (u.contains("ff01")) notifFf01++
-            else if (u.contains("ff03")) {
-                notifFf03++
-                if (value.isNotEmpty() && value[0] == 0x02.toByte() && value.size >= 3) {
-                    mtuSeen = (value[1].toInt() and 0xff) or ((value[2].toInt() and 0xff) shl 8)
-                }
-            }
-            emitNotification(c.uuid, value)
+            handleCharacteristicChanged(c, value)
+        }
+
+        // Android 8–12 (API 26–32) notification callback
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            val value = c.value ?: return
+            handleCharacteristicChanged(c, value)
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             writing = false
             pump()
         }
+    }
+
+    private fun handleCharacteristicChanged(c: BluetoothGattCharacteristic, value: ByteArray) {
+        val u = c.uuid.toString().lowercase()
+        // The full UUID ends in `34fb`; match the embedded short form (ff01/ff03).
+        if (u.contains("ff01")) notifFf01++
+        else if (u.contains("ff03")) {
+            notifFf03++
+            if (value.isNotEmpty() && value[0] == 0x02.toByte() && value.size >= 3) {
+                mtuSeen = (value[1].toInt() and 0xff) or ((value[2].toInt() and 0xff) shl 8)
+            }
+        }
+        emitNotification(c.uuid, value)
     }
 
     private fun emitNotification(uuid: UUID, value: ByteArray) {

@@ -24,6 +24,15 @@ export const DraftingRulers: React.FC<DraftingRulersProps> = ({
   const vTicks: number[] = [];
   for (let m = 0; m <= Math.ceil(heightMm); m++) vTicks.push(m);
 
+  const activeX0 = activeRect ? Math.max(0, Math.min(widthPx, activeRect.x * pxPerMm)) : 0;
+  const activeX1 = activeRect
+    ? Math.max(0, Math.min(widthPx, (activeRect.x + activeRect.w) * pxPerMm))
+    : 0;
+  const activeY0 = activeRect ? Math.max(0, Math.min(heightPx, activeRect.y * pxPerMm)) : 0;
+  const activeY1 = activeRect
+    ? Math.max(0, Math.min(heightPx, (activeRect.y + activeRect.h) * pxPerMm))
+    : 0;
+
   return (
     <>
       {/* Corner unit square */}
@@ -43,15 +52,15 @@ export const DraftingRulers: React.FC<DraftingRulersProps> = ({
       <svg
         width={widthPx}
         height={RULER_THICKNESS}
-        className="absolute select-none pointer-events-none"
+        className="absolute select-none pointer-events-none overflow-hidden"
         style={{ top: -RULER_THICKNESS, left: 0 }}
       >
         <rect x={0} y={0} width={widthPx} height={RULER_THICKNESS} fill="#16181c" />
-        {activeRect && (
+        {activeRect && activeX1 > activeX0 && (
           <rect
-            x={activeRect.x * pxPerMm}
+            x={activeX0}
             y={0}
-            width={Math.max(2, activeRect.w * pxPerMm)}
+            width={Math.max(2, activeX1 - activeX0)}
             height={RULER_THICKNESS}
             fill="rgba(232,93,42,0.22)"
           />
@@ -93,16 +102,16 @@ export const DraftingRulers: React.FC<DraftingRulersProps> = ({
       <svg
         width={RULER_THICKNESS}
         height={heightPx}
-        className="absolute select-none pointer-events-none"
+        className="absolute select-none pointer-events-none overflow-hidden"
         style={{ top: 0, left: -RULER_THICKNESS }}
       >
         <rect x={0} y={0} width={RULER_THICKNESS} height={heightPx} fill="#16181c" />
-        {activeRect && (
+        {activeRect && activeY1 > activeY0 && (
           <rect
             x={0}
-            y={activeRect.y * pxPerMm}
+            y={activeY0}
             width={RULER_THICKNESS}
-            height={Math.max(2, activeRect.h * pxPerMm)}
+            height={Math.max(2, activeY1 - activeY0)}
             fill="rgba(232,93,42,0.22)"
           />
         )}
